@@ -16,7 +16,7 @@ router.use('/examples', exampleRoutes); // TEMPLATE: remove before submission
 // router.use('/analytics', require('./analytics.routes'));
 
 // --- Mingzhi (tickets) ---
-// router.use('/tickets', require('./ticket.routes'));
+router.use('/tickets', require('./ticket.routes'));
 
 // --- Akhil (AI & knowledge base) ---
 // router.use('/kb', require('./kb.routes'));
