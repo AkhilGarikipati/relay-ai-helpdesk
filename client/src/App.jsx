@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { HOME_BY_ROLE, ROLES } from './constants';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
+import ToastProvider from './components/ui/Toast';
 
 import LoginPage from './pages/auth/LoginPage';
 import CustomerDashboardPage from './pages/customer/CustomerDashboardPage';
@@ -35,37 +36,39 @@ export default function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <AuthProvider>
-        <Routes>
-          <Route path="/" element={<HomeRedirect />} />
-          <Route path="/login" element={<LoginPage />} />
+      <ToastProvider>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={<HomeRedirect />} />
+            <Route path="/login" element={<LoginPage />} />
 
-          <Route element={<ProtectedRoute />}>
-            <Route element={<Layout />}>
-              {/* Customer */}
-              <Route element={<ProtectedRoute roles={[CUSTOMER]} />}>
-                <Route path="/tickets" element={<CustomerDashboardPage />} />
-                <Route path="/tickets/new" element={<NewTicketPage />} />
-              </Route>
-              <Route path="/tickets/:id" element={<TicketDetailPage />} />
+            <Route element={<ProtectedRoute />}>
+              <Route element={<Layout />}>
+                {/* Customer */}
+                <Route element={<ProtectedRoute roles={[CUSTOMER]} />}>
+                  <Route path="/tickets" element={<CustomerDashboardPage />} />
+                  <Route path="/tickets/new" element={<NewTicketPage />} />
+                </Route>
+                <Route path="/tickets/:id" element={<TicketDetailPage />} />
 
-              {/* Agent (admins can work tickets too) */}
-              <Route element={<ProtectedRoute roles={[AGENT, ADMIN]} />}>
-                <Route path="/agent/queue" element={<AgentQueuePage />} />
-                <Route path="/agent/tickets/:id" element={<AgentWorkspacePage />} />
-              </Route>
+                {/* Agent (admins can work tickets too) */}
+                <Route element={<ProtectedRoute roles={[AGENT, ADMIN]} />}>
+                  <Route path="/agent/queue" element={<AgentQueuePage />} />
+                  <Route path="/agent/tickets/:id" element={<AgentWorkspacePage />} />
+                </Route>
 
-              {/* Admin */}
-              <Route element={<ProtectedRoute roles={[ADMIN]} />}>
-                <Route path="/admin/users" element={<UsersAnalyticsPage />} />
-                <Route path="/admin/knowledge-base" element={<KnowledgeBasePage />} />
+                {/* Admin */}
+                <Route element={<ProtectedRoute roles={[ADMIN]} />}>
+                  <Route path="/admin/users" element={<UsersAnalyticsPage />} />
+                  <Route path="/admin/knowledge-base" element={<KnowledgeBasePage />} />
+                </Route>
               </Route>
             </Route>
-          </Route>
 
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-      </AuthProvider>
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </AuthProvider>
+      </ToastProvider>
     </ThemeProvider>
   );
 }
