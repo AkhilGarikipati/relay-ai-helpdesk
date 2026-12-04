@@ -2,7 +2,7 @@
 //
 // Pages (8): login, my tickets, get help, ticket details,
 //            ticket queue, agent workspace, knowledge base, users and analytics
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { CssBaseline, ThemeProvider, useMediaQuery } from '@mui/material';
 import { getTheme } from './theme';
@@ -21,6 +21,9 @@ import AgentWorkspacePage from './pages/agent/AgentWorkspacePage';
 import KnowledgeBasePage from './pages/admin/KnowledgeBasePage';
 import UsersAnalyticsPage from './pages/admin/UsersAnalyticsPage';
 import NotFoundPage from './pages/NotFoundPage';
+
+// DEV ONLY: catalogue of the shared UI components at /ui-kit. Production builds leave it out.
+const UiKitPage = import.meta.env.DEV ? lazy(() => import('./pages/dev/UiKitPage')) : null;
 
 const { CUSTOMER, AGENT, ADMIN } = ROLES;
 
@@ -64,6 +67,17 @@ export default function App() {
                 </Route>
               </Route>
             </Route>
+
+            {UiKitPage && (
+              <Route
+                path="/ui-kit"
+                element={
+                  <Suspense fallback={null}>
+                    <UiKitPage />
+                  </Suspense>
+                }
+              />
+            )}
 
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
