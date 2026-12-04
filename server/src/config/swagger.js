@@ -100,5 +100,5 @@ const definition = {
 
 module.exports = swaggerJsdoc({
   definition,
-  apis: [path.join(__dirname, '../routes/*.js')],
+  apis: [path.join(__dirname, '../routes/*.js').split(path.sep).join('/')],
 });

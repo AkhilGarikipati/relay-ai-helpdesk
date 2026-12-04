@@ -23,6 +23,9 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const root = `http://127.0.0.1:${server.address().port}/api/tickets`;
+  const spec = await (await fetch(`http://127.0.0.1:${server.address().port}/docs.json`)).json();
+  assert.ok(spec.paths['/api/tickets']?.post);
+  assert.ok(spec.paths['/api/tickets/{id}/attachments/{fileId}']?.get);
 
   async function call(method, path = '', { role = 'customer', user, body } = {}) {
     const headers = {};
