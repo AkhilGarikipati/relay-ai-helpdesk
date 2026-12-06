@@ -1,52 +1,123 @@
-// Who is signed in, available anywhere via useAuth().
-//
-//   const { user, signOut } = useAuth();
-//   user -> { id, name, role } or null
-//
-// TEMPORARY MOCK (owner: Ziang, replace on feature/user-authentication):
-// signInAs(role) fakes a login as one of the seeded demo users so everyone can
-// build their pages today. Ziang swaps the inside of this file for real login,
-// registration and Google sign-in, keeping `user` and `signOut` the same shape.
-import { createContext, useContext, useMemo, useState } from 'react';
-import { MOCK_USERS } from '../constants';
 
-const STORAGE_KEY = 'relay.mockUser';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
+
+import api, { getToken, setToken } from '../api/client';
+
 const AuthContext = createContext(null);
 
-function readStoredUser() {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return stored ? JSON.parse(stored) : null;
-  } catch {
-    return null;
-  }
-}
-
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(readStoredUser);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  const value = useMemo(
-    () => ({
-      user,
-      isMockAuth: true,
-      signInAs(role) {
-        const mockUser = MOCK_USERS[role];
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(mockUser));
-        setUser(mockUser);
-      },
-      signOut() {
-        localStorage.removeItem(STORAGE_KEY);
-        setUser(null);
-      },
-    }),
-    [user],
+  // Restore the authenticated user after a page refresh.
+  useEffect(() => {
+    let active = true;
+
+    const handleUnauthorized = () => {
+      setUser(null);
+      setLoading(false);
+    };
+
+    window.addEventListener(
+      'relay:unauthorized',
+      handleUnauthorized
+    );
+
+    async function restoreSession() {
+      localStorage.removeItem('relay.mockUser');
+
+      if (!getToken()) {
+        if (active) setLoading(false);
+        return;
+      }
+
+      try {
+        const { data } = await api.get('/auth/me');
+
+        if (active && getToken()) {
+          setUser(data);
+        }
+      } catch {
+        if (active) {
+          setToken(null);
+          setUser(null);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    restoreSession();
+
+    return () => {
+      active = false;
+      window.removeEventListener(
+        'relay:unauthorized',
+        handleUnauthorized
+      );
+    };
+  }, []);
+
+  // Sign in using the real backend.
+  async function signIn(email, password) {
+    const { data } = await api.post('/auth/login', {
+      email,
+      password,
+    });
+
+    setToken(data.token);
+    setUser(data.user);
+
+    return data.user;
+  }
+
+  // Create a customer account.
+  async function register(name, email, password) {
+    const { data } = await api.post('/auth/register', {
+      name,
+      email,
+      password,
+    });
+
+    setToken(data.token);
+    setUser(data.user);
+
+    return data.user;
+  }
+
+  // Clear the local session.
+  function signOut() {
+    setToken(null);
+    setUser(null);
+  }
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        signIn,
+        register,
+        signOut,
+        isMockAuth: false,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
   );
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (!context) throw new Error('useAuth must be used inside <AuthProvider>');
+
+  if (!context) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+
   return context;
 }
