@@ -6,7 +6,6 @@ import {
   AppBar,
   Box,
   Button,
-  Container,
   Divider,
   Drawer,
   IconButton,
@@ -129,9 +128,10 @@ export default function Layout() {
         </Box>
       </Drawer>
 
-      <Container component="main" maxWidth="lg" sx={{ flexGrow: 1, py: { xs: 3, md: 5 } }}>
+      {/* Each page wraps itself in <PageContainer> (components/ui), which sets width and padding */}
+      <Box component="main" sx={{ flexGrow: 1 }}>
         <Outlet />
-      </Container>
+      </Box>
 
       <Box component="footer" sx={{ borderTop: 1, borderColor: 'divider', py: 1.5, px: 2 }}>
         <ApiStatus />

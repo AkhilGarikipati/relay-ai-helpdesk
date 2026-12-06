@@ -108,6 +108,16 @@ Bad: `update`, `final`, `changes`, `fixed stuff`
 - Copy: sentence case, plain words, buttons say exactly what happens ("Claim ticket", not "Submit").
 - Validate forms on the frontend AND rely on backend validation. The guidelines require both (7.3).
 
+**Use the shared components.** Don't build your own versions of these. The full list with props is in [client/src/components/ui/README.md](client/src/components/ui/README.md), and you can see them all at http://localhost:5173/ui-kit while `npm run dev` is running.
+
+- Page layout: `PageContainer` and `PageHeader` on every page
+- Loading, error and empty: `useAsync` for API calls, then `LoadingState`, `ErrorState`, `EmptyState` (or `DataTable`, which handles all three)
+- Lists of records: `DataTable` (a table on desktop, cards on phones)
+- Tickets: `StatusChip`, `PriorityChip`, `RelativeTime`
+- AI content: `AiChip` and `AiMessageBlock`, the only places amber is used
+- Actions: `ConfirmDialog` before anything hard to undo, `useToast()` to confirm it worked
+- Forms: `FormField` for text inputs, `FileDropzone` for uploads
+
 ## 5. Mock auth (temporary)
 
 So nobody waits for login to be finished:
