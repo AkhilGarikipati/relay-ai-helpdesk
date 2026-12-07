@@ -34,7 +34,7 @@ You need Node.js 20+ and the shared MongoDB Atlas connection string (ask Ziang).
 ```bash
 # 1. Backend
 cd server
-cp .env.example .env        # then fill in MONGODB_URI
+cp .env.example .env # configure MONGODB_URI, JWT_SECRET and DEMO_PASSWORD
 npm install
 npm run seed                # creates the demo customer, agent and admin
 npm run dev                 # http://localhost:5000/api  and  http://localhost:5000/docs
@@ -45,7 +45,43 @@ npm install
 npm run dev                 # http://localhost:5173
 ```
 
-Open http://localhost:5173, pick a role on the sign-in page, and check that the footer says "API and database connected".
+
+Open http://localhost:5173/login and sign in with your email and password.
+
+### Authentication setup
+
+Configure server/.env:
+
+- MONGODB_URI: shared MongoDB Atlas connection string.
+- JWT_SECRET: a random secret of at least 32 characters.
+- DEMO_PASSWORD: development-only demo password.
+
+### Demo accounts
+
+| Role | Email |
+|---|---|
+| Customer | customer@relay.test |
+| Agent | agent@relay.test |
+| Admin | admin@relay.test |
+
+### Authentication APIs
+
+| Method | Endpoint | Access |
+|---|---|---|
+| POST | /api/auth/register | Public |
+| POST | /api/auth/login | Public |
+| GET | /api/auth/me | Authenticated |
+| GET | /api/users | Admin |
+| POST | /api/users | Admin |
+| PATCH | /api/users/:id | Admin |
+
+Protected endpoints require a JWT Bearer token.
+Tokens expire after one hour.
+
+Swagger documentation: http://localhost:5000/docs
+
+Google OAuth and admin analytics are pending.
+
 
 ## Project structure
 
