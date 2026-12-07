@@ -104,7 +104,6 @@ export function AuthProvider({ children }) {
         signIn,
         register,
         signOut,
-        isMockAuth: false,
       }}
     >
       {children}
