@@ -12,7 +12,7 @@ router.use('/examples', exampleRoutes); // TEMPLATE: remove before submission
 
 // --- Ziang (auth & admin) ---
 router.use('/auth', require('./auth.routes'));
-// router.use('/users', require('./user.routes'));
+router.use('/users', require('./user.routes'));
 // router.use('/analytics', require('./analytics.routes'));
 
 // --- Mingzhi (tickets) ---
