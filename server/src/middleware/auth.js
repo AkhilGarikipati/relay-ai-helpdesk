@@ -1,47 +1,62 @@
-// Authentication + authorization middleware.
-//
-//   requireAuth          -> request must come from a signed-in user (sets req.user)
-//   requireRole(...)     -> req.user.role must be one of the listed roles
-//
-// Usage in a route file:
-//   router.use(requireAuth);
-//   router.delete('/:id', requireRole(ROLES.ADMIN), deleteThing);
-//
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK (owner: Ziang, replace on feature/user-authentication)
-// Until real login exists, requireAuth reads the role from the `x-mock-role`
-// header so everyone can build and test protected routes today.
-// When replacing: keep the exported names and keep req.user = { id, role }.
-// Then nobody else has to change their code.
-// ---------------------------------------------------------------------------
+
 const ApiError = require('../utils/ApiError');
-const { ROLES, MOCK_USER_IDS } = require('../constants');
+const asyncHandler = require('../utils/asyncHandler');
+const User = require('../models/User');
+const { verifyToken } = require('../services/token.service');
 
-const VALID_ROLES = Object.values(ROLES);
+// Authenticate the request using a JWT.
+const requireAuth = asyncHandler(async (req, res, next) => {
+  const authorization = req.header('Authorization') || '';
 
-function requireAuth(req, res, next) {
-  if (process.env.USE_MOCK_AUTH !== 'true') {
-    return next(new ApiError(501, 'Real authentication is not implemented yet'));
+  const match = authorization.match(/^Bearer\s+(\S+)$/i);
+
+  if (!match) {
+    throw new ApiError(401, 'Not signed in');
   }
 
-  const role = req.header('x-mock-role');
-  if (!role || !VALID_ROLES.includes(role)) {
-    return next(
-      new ApiError(401, 'Not signed in. Mock auth: send header x-mock-role: customer | agent | admin'),
-    );
+  const token = match[1];
+
+  let decoded;
+
+  try {
+    decoded = verifyToken(token);
+  } catch {
+    throw new ApiError(401, 'Invalid or expired token');
   }
 
-  req.user = { id: req.header('x-mock-user-id') || MOCK_USER_IDS[role], role };
-  return next();
-}
+  if (typeof decoded.sub !== 'string' ||
+      !/^[a-f0-9]{24}$/i.test(decoded.sub)) {
+    throw new ApiError(401, 'Invalid token');
+  }
 
+  // Check the user's current account status and role.
+  const user = await User.findById(decoded.sub);
+
+  if (!user || !user.isActive) {
+    throw new ApiError(401, 'Account unavailable');
+  }
+
+  // Keep the existing contract used by teammates.
+  req.user = {
+    id: user._id.toString(),
+    role: user.role,
+  };
+
+  next();
+});
+
+// Restrict access to specific roles.
 function requireRole(...allowedRoles) {
   return (req, res, next) => {
-    if (!req.user) return next(new ApiError(401, 'Not signed in'));
-    if (!allowedRoles.includes(req.user.role)) {
-      return next(new ApiError(403, `This action requires role: ${allowedRoles.join(' or ')}`));
+    if (!req.user) {
+      return next(new ApiError(401, 'Not signed in'));
     }
-    return next();
+
+    if (!allowedRoles.includes(req.user.role)) {
+      return next(new ApiError(403, 'Access denied'));
+    }
+
+    next();
   };
 }
 

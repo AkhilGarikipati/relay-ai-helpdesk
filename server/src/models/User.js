@@ -1,11 +1,16 @@
-// DRAFT SCHEMA: agree on fields at the Phase 0 meeting, then treat as a shared contract.
-// Owner after the meeting: Ziang.
+
 const mongoose = require('mongoose');
+const bcrypt = require('bcrypt');
 const { ROLES } = require('../constants');
 
 const userSchema = new mongoose.Schema(
   {
-    name: { type: String, required: [true, 'Name is required'], trim: true, maxlength: 80 },
+    name: {
+      type: String,
+      required: [true, 'Name is required'],
+      trim: true,
+      maxlength: 80,
+    },
     email: {
       type: String,
       required: [true, 'Email is required'],
@@ -14,11 +19,14 @@ const userSchema = new mongoose.Schema(
       trim: true,
       match: [/^\S+@\S+\.\S+$/, 'Email is not valid'],
     },
-    // Not required: users who sign in with Google have no password.
-    // select: false keeps the hash out of every query unless asked for with .select('+passwordHash').
     passwordHash: { type: String, select: false },
     googleId: { type: String, unique: true, sparse: true },
-    role: { type: String, enum: Object.values(ROLES), default: ROLES.CUSTOMER, index: true },
+    role: {
+      type: String,
+      enum: Object.values(ROLES),
+      default: ROLES.CUSTOMER,
+      index: true,
+    },
     avatarUrl: String,
     isActive: { type: Boolean, default: true },
     lastLoginAt: Date,
@@ -26,9 +34,25 @@ const userSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// Ziang: add the bcrypt pre-save hook and a comparePassword() method here.
+// Hash the password before saving.
+userSchema.pre('save', async function () {
+  if (!this.isModified('passwordHash') || !this.passwordHash) {
+    return;
+  }
 
-// Never send the password hash to the client, even by accident.
+  this.passwordHash = await bcrypt.hash(this.passwordHash, 12);
+});
+
+// Verify the entered password.
+userSchema.methods.comparePassword = async function (password) {
+  if (!this.passwordHash) {
+    return false;
+  }
+
+  return bcrypt.compare(password, this.passwordHash);
+};
+
+// Never expose the password hash to the client.
 userSchema.set('toJSON', {
   transform: (doc, ret) => {
     delete ret.passwordHash;
