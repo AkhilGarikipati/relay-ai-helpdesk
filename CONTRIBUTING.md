@@ -118,15 +118,23 @@ Bad: `update`, `final`, `changes`, `fixed stuff`
 - Actions: `ConfirmDialog` before anything hard to undo, `useToast()` to confirm it worked
 - Forms: `FormField` for text inputs, `FileDropzone` for uploads
 
-## 5. Mock auth (temporary)
 
-So nobody waits for login to be finished:
+## 5. Authentication
 
-- **Backend:** with `USE_MOCK_AUTH=true`, `requireAuth` reads the `x-mock-role` header and sets `req.user = { id, role }` using the seeded demo users.
-- **Frontend:** the sign-in page has "Continue as customer / agent / admin" buttons, and the top bar has a "Viewing as" switcher.
-- **Swagger:** click Authorize and type a role.
+Relay uses bcrypt password hashing and JWT authentication.
 
-**Ziang** replaces it on `feature/user-authentication`, keeping the same exported names (`requireAuth`, `requireRole`, `useAuth`, `req.user`) so nobody else changes code. After that, `USE_MOCK_AUTH` is removed and must never be on in production.
+- **Backend:** requireAuth verifies JWT tokens and sets req.user = { id, role }.
+- **Authorization:** requireRole checks the user's current role.
+- **Frontend:** useAuth provides user, signIn, register and signOut.
+- **Axios:** automatically attaches JWT tokens to API requests.
+- **Swagger:** sign in through POST /api/auth/login and paste the returned token into Authorize.
+
+Mock authentication has been removed.
+
+Existing authentication exports and shared user fields remain compatible.
+
+Google OAuth is pending.
+
 
 ## 6. Secrets
 
