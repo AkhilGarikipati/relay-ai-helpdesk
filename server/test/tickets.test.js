@@ -12,7 +12,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR
 
 test('customer tickets, role boundaries, status history, image storage, rating and deletion', async (t) => {
   process.env.NODE_ENV = 'test';
-  process.env.USE_MOCK_AUTH = 'true';
+  process.env.JWT_SECRET = require('node:crypto').randomBytes(32).toString('hex');
   for (const key of ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'RESEND_API_KEY']) {
     delete process.env[key];
   }
@@ -27,10 +27,21 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.ok(spec.paths['/api/tickets']?.post);
   assert.ok(spec.paths['/api/tickets/{id}/attachments/{fileId}']?.get);
 
-  async function call(method, path = '', { role = 'customer', user, body } = {}) {
+  const password = 'TicketTestOnly123!';
+  const sessions = {};
+  for (const [key, role] of Object.entries({ customer: 'customer', otherCustomer: 'customer', agent: 'agent', admin: 'admin' })) {
+    const email = key.toLowerCase() + '@example.test';
+    await User.create({ _id: MOCK_USER_IDS[key], name: key, role, email, passwordHash: password });
+    const login = await fetch(`http://127.0.0.1:${server.address().port}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+    });
+    assert.equal(login.status, 200);
+    sessions[key] = (await login.json()).data.token;
+  }
+
+  async function call(method, path = '', { role = 'customer', body } = {}) {
     const headers = {};
-    if (role) headers['x-mock-role'] = role;
-    if (user) headers['x-mock-user-id'] = user;
+    if (role) headers.Authorization = `Bearer ${sessions[role]}`;
     if (body && !(body instanceof FormData)) headers['Content-Type'] = 'application/json';
     const response = await fetch(root + path, {
       method, headers, body: body instanceof FormData ? body : body && JSON.stringify(body),
@@ -49,8 +60,7 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.equal(created.data.customer, MOCK_USER_IDS.customer);
   assert.ok(created.data.escalatedAt);
   const path = '/' + created.data._id;
-  const otherCustomer = new mongoose.Types.ObjectId().toString();
-  assert.equal((await call('GET', path, { user: otherCustomer })).status, 404);
+  assert.equal((await call('GET', path, { role: 'otherCustomer' })).status, 404);
   assert.equal((await call('GET', path, { role: 'agent' })).status, 404);
   assert.equal((await call('GET', '?status=closed')).data.length, 0);
   assert.equal((await call('GET', '?status=open')).meta.total, 1);
@@ -68,7 +78,7 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.equal(uploaded.status, 201);
   const attachmentPath = uploaded.data.attachments[0].url.slice('/api/tickets'.length);
   assert.deepEqual((await call('GET', attachmentPath)).result, png);
-  assert.equal((await call('GET', attachmentPath, { user: otherCustomer })).status, 404);
+  assert.equal((await call('GET', attachmentPath, { role: 'otherCustomer' })).status, 404);
 
   await Message.create([
     { ticket: created.data._id, senderType: 'agent', body: 'I found your receipt.' },
@@ -89,7 +99,6 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.equal(await TicketFile.countDocuments(), 0);
   assert.equal(await Message.countDocuments(), 0);
 
-  await User.create({ _id: MOCK_USER_IDS.customer, name: 'Test Customer', email: 'customer@example.test' });
   process.env.RESEND_API_KEY = 'test-only';
   process.env.TICKET_EMAIL_FROM = 'test@example.test';
   const nativeFetch = global.fetch;

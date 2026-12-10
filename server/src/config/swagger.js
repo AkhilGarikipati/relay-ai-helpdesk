@@ -8,22 +8,19 @@ const definition = {
   info: {
     title: 'Relay AI Helpdesk API',
     version: '0.1.0',
-    description:
-      'REST API for Relay. While mock auth is on, click "Authorize" and enter a role ' +
-      '(customer, agent or admin) to test protected endpoints.',
+    description: 'REST API for Relay. Sign in and authorize using a JWT.',
   },
   // Applies to every endpoint unless a route sets its own `security`.
-  // Ziang: when real auth lands, swap mockRole for the real scheme here (one-line change).
-  security: [{ mockRole: [] }],
+  security: [{ bearerAuth: [] }],
   components: {
     securitySchemes: {
-      mockRole: {
-        type: 'apiKey',
-        in: 'header',
-        name: 'x-mock-role',
-        description: 'TEMPORARY: customer, agent or admin',
-      },
-    },
+  bearerAuth: {
+    type: 'http',
+    scheme: 'bearer',
+    bearerFormat: 'JWT',
+    description: 'Enter the JWT returned by the login API',
+  },
+},
     parameters: {
       IdParam: {
         in: 'path',
@@ -100,5 +97,5 @@ const definition = {
 
 module.exports = swaggerJsdoc({
   definition,
-  apis: [path.join(__dirname, '../routes/*.js').split(path.sep).join('/')],
+  apis: [path.join(__dirname, '../routes/*.js').replace(/\\/g, '/')],
 });

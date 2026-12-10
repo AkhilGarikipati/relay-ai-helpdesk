@@ -1,8 +1,8 @@
 # Ticket module
 
-From `server`, run `npm ci` and `npm run demo:tickets` in a terminal. It starts a disposable MongoDB database and the mock login API. The first run may download MongoDB. From `client`, run `npm ci` and `npm run dev`. Open the URL printed by Vite, choose **Continue as customer**, then use **My tickets → Create ticket**. Swagger is available at `http://localhost:5000/docs`.
+From `server`, run `npm ci` and `npm run demo:tickets` in a terminal. It starts a disposable MongoDB database and the JWT login API. The first run may download MongoDB. From `client`, run `npm ci` and `npm run dev`. Open the URL printed by Vite, sign in with `customer@relay.test` and the temporary password printed by the demo server, then use **My tickets → Create ticket**. Swagger is available at `http://localhost:5000/docs`.
 
-On the detail page, edit an unclaimed ticket or upload a PNG, JPEG, GIF or WebP image up to 5 MB. To test ratings without waiting for the agent console, copy the ticket ID and use Swagger as admin to PATCH the status to `in_progress`, then `resolved`. Back in the customer view, refresh and submit a rating. Run `npm run test:tickets` in `server` for the temporary MongoDB integration test.
+On the detail page, edit an unclaimed ticket or upload a PNG, JPEG, GIF or WebP image up to 5 MB. To test ratings without waiting for the agent console, copy the ticket ID and log in through Swagger at `POST /api/auth/login` as `admin@relay.test` with the same temporary password, paste the returned token into **Authorize**, and PATCH the status to `in_progress`, then `resolved`. Back in the customer view, refresh and submit a rating. Run `npm run test:tickets` in `server` for the temporary MongoDB integration test.
 
 | Method and path under `/api` | Behavior |
 | --- | --- |

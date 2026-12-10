@@ -1,19 +1,16 @@
 // TEMPORARY: shows who owns a page and what it needs, until the owner builds it.
 // Replace the whole page body when you start; delete this file before submission.
-import { Box, List, ListItem, ListItemIcon, ListItemText, Paper, Typography } from '@mui/material';
+import { List, ListItem, ListItemIcon, ListItemText, Paper, Typography } from '@mui/material';
 import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank';
+import PageContainer from './ui/PageContainer';
+import PageHeader from './ui/PageHeader';
 
 export default function PagePlaceholder({ title, description, owner, branch, todos = [] }) {
   return (
-    <Box sx={{ maxWidth: 760 }}>
-      <Typography variant="h4" component="h1" gutterBottom>
-        {title}
-      </Typography>
-      <Typography color="text.secondary" sx={{ mb: 4, maxWidth: '65ch' }}>
-        {description}
-      </Typography>
+    <PageContainer>
+      <PageHeader title={title} description={description} />
 
-      <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
+      <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, maxWidth: 'md' }}>
         <Typography variant="h6" component="h2">
           To build
         </Typography>
@@ -31,6 +28,6 @@ export default function PagePlaceholder({ title, description, owner, branch, tod
           ))}
         </List>
       </Paper>
-    </Box>
+    </PageContainer>
   );
 }
