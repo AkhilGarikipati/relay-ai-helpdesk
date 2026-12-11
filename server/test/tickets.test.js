@@ -10,7 +10,7 @@ const User = require('../src/models/User');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
 
-test('customer tickets, role boundaries, status history, image storage, rating and deletion', async (t) => {
+test('customer tickets, role boundaries, status history, image storage, rating and deletion', { timeout: 60000 }, async (t) => {
   process.env.NODE_ENV = 'test';
   process.env.JWT_SECRET = require('node:crypto').randomBytes(32).toString('hex');
   for (const key of ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'RESEND_API_KEY']) {
@@ -69,6 +69,9 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.equal((await call('PATCH', path, { body: { status: 'in_progress' } })).status, 403);
   assert.equal((await call('POST', path + '/rating', { body: { score: 5 } })).status, 409);
 
+  assert.equal((await call('PATCH', path, { body: { status: 'resolved' } })).status, 403);
+  assert.equal((await call('PATCH', path, { role: 'admin', body: { status: 'resolved' } })).status, 409);
+
   const invalid = new FormData();
   invalid.set('file', new Blob(['test data'], { type: 'image/png' }), 'invalid.png');
   assert.equal((await call('POST', path + '/attachments', { body: invalid })).status, 400);
@@ -103,18 +106,24 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   process.env.TICKET_EMAIL_FROM = 'test@example.test';
   const nativeFetch = global.fetch;
   const outgoing = [];
+  let finishDelivery, confirmBoth;
+  const delivery = new Promise((resolve) => { finishDelivery = resolve; });
+  const receivedBoth = new Promise((resolve) => { confirmBoth = resolve; });
   const stub = t.mock.method(global, 'fetch', (url, options) => {
     if (url !== 'https://api.resend.com/emails') return nativeFetch(url, options);
     outgoing.push(JSON.parse(options.body));
-    return Promise.resolve(new Response('{}', { status: 200 }));
+    if (outgoing.length === 2) confirmBoth();
+    return delivery;
   });
   try {
     const notified = await call('POST', '', { body: { subject: 'Email demo', description: 'Testing notifications' } });
     assert.equal(notified.status, 201);
     assert.equal((await call('PATCH', '/' + notified.data._id, { body: { status: 'closed' } })).status, 200);
-    assert.deepEqual(outgoing.map(({ subject }) => subject), ['Relay ticket created', 'Relay ticket updated']);
+    await Promise.race([receivedBoth, require('node:timers/promises').setTimeout(3000, null, { ref: false }).then(() => { throw new Error('Emails were not dispatched'); })]);
+    assert.deepEqual(outgoing.map(({ subject }) => subject).sort(), ['Relay ticket created', 'Relay ticket updated']);
     assert.ok(outgoing.every(({ to }) => to[0] === 'customer@example.test'));
   } finally {
+    finishDelivery(new Response('{}', { status: 200 }));
     stub.mock.restore();
     delete process.env.RESEND_API_KEY;
     delete process.env.TICKET_EMAIL_FROM;

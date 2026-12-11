@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent,
   DialogTitle, Paper, Rating, Stack, TextField, Typography,
 } from '@mui/material';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { HOME_BY_ROLE } from '../../constants';
 import TicketFields from './TicketFields';
-import { dateLabel, statusLabels } from './ticketDisplay';
+import { AiMessageBlock, ConfirmDialog, EmptyState, ErrorState, LoadingState, PageContainer, PageHeader, PriorityChip, StatusChip } from '../../components/ui';
+import { formatDate } from '../../utils/format';
+
+const dateLabel = (value) => formatDate(value, { time: true });
 
 const activeStatuses = ['open', 'in_progress'];
 const staffActions = {
@@ -43,18 +46,19 @@ function AttachmentPreview({ attachment, id }) {
   }, [attachment.url, id]);
 
   return (
-    <Paper variant="outlined" sx={{ p: 2, maxWidth: 350 }}>
+    <Paper variant="outlined" sx={{ p: 2, minWidth: 0, maxWidth: '100%' }}>
       <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{attachment.fileName || 'Attachment'}</Typography>
       {error && <Typography color="text.secondary" variant="body2">{error}</Typography>}
-      {!preview && !error && <CircularProgress size={20} aria-label="Loading attachment" />}
+      {!preview && !error && <LoadingState label="Loading attachment" />}
       {preview && <Box component="img" alt={attachment.fileName || 'Ticket attachment'} src={preview}
-        sx={{ width: '100%', maxHeight: 240, objectFit: 'contain', mt: 1 }} />}
+        sx={{ width: '100%', maxHeight: '40vh', objectFit: 'contain', mt: 1 }} />}
     </Paper>
   );
 }
 
 export default function TicketDetailPage() {
   const { id } = useParams();
+  const validId = /^[a-f0-9]{24}$/i.test(id);
   const navigate = useNavigate();
   const { user } = useAuth();
   const [result, setResult] = useState(null);
@@ -70,11 +74,12 @@ export default function TicketDetailPage() {
   useEffect(() => {
     let active = true;
     setReadError('');
+    if (!validId) return;
     api.get(`/tickets/${id}`)
       .then(({ data }) => { if (active) setResult({ ...data, viewer: user.id, role: user.role }); })
       .catch((failure) => { if (active) setReadError(failure.message); });
     return () => { active = false; };
-  }, [id, user.id, user.role, refresh]);
+  }, [id, validId, user.id, user.role, refresh]);
 
   async function run(action) {
     if (busy) return false;
@@ -93,11 +98,15 @@ export default function TicketDetailPage() {
   }
 
   const back = <Button component={Link} to={HOME_BY_ROLE[user.role]}>Back</Button>;
-  if (readError) return <Stack spacing={2} alignItems="start">
-    {back}<Alert severity="error" action={<Button onClick={() => setRefresh(refresh + 1)}>Retry</Button>}>{readError}</Alert>
-  </Stack>;
-  if (result?.ticket?._id !== id || result.viewer !== user.id || result.role !== user.role) {
-    return <Box role="status" aria-label="Loading ticket"><CircularProgress size={24} /></Box>;
+  if (!validId || readError) {
+    return <PageContainer><PageHeader title="Ticket details" actions={back} />
+      {readError && validId
+        ? <ErrorState error={readError} onRetry={() => setRefresh((value) => value + 1)} />
+        : <ErrorState error="This ticket link is invalid. Go back and choose a ticket from your list." />}
+    </PageContainer>;
+  }
+  if (result?.ticket?._id !== id.toLowerCase() || result.viewer !== user.id || result.role !== user.role) {
+    return <PageContainer><LoadingState label="Loading ticket" /></PageContainer>;
   }
 
   const { ticket, messages } = result;
@@ -126,12 +135,12 @@ export default function TicketDetailPage() {
   }
 
   return (
-    <Stack spacing={3}>
-      <Box>{back}</Box>
-      <Typography component="h1" variant="h4" sx={{ overflowWrap: 'anywhere' }}>{ticket.subject}</Typography>
+    <PageContainer maxWidth="md">
+      <PageHeader title={ticket.subject} actions={back} />
+      <Stack spacing={3}>
       <Stack direction="row" gap={1} flexWrap="wrap">
-        <Chip label={statusLabels[ticket.status]} />
-        <Chip variant="outlined" label={`Priority: ${ticket.priority}`} />
+        <StatusChip status={ticket.status} />
+        <PriorityChip priority={ticket.priority} />
       </Stack>
       <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{ticket.description}</Typography>
       {actionError && <Alert severity="error">{actionError}</Alert>}
@@ -152,10 +161,12 @@ export default function TicketDetailPage() {
       </Paper>
       <Stack spacing={2}>
         <Typography component="h2" variant="h6">Conversation</Typography>
-        {!conversation.length && <Typography color="text.secondary">No replies yet.</Typography>}
-        {conversation.map((message) => <Paper variant="outlined" key={message._id} sx={{ p: 2 }}>
+        {!conversation.length && <EmptyState title="No replies yet" />}
+        {conversation.map((message) => message.senderType === 'ai' ? (
+          <AiMessageBlock key={message._id} label={`AI reply · ${dateLabel(message.createdAt)}`}>{message.body}</AiMessageBlock>
+        ) : <Paper variant="outlined" key={message._id} sx={{ p: 2 }}>
           <Stack direction="row" gap={1} alignItems="center">
-            <Chip label={message.senderType} color={message.senderType === 'ai' ? 'ai' : 'default'} size="small" />
+            <Chip label={message.senderType} size="small" />
             <Typography variant="caption">{dateLabel(message.createdAt)}</Typography>
             {message.isInternal && <Chip label="Internal" variant="outlined" size="small" />}
           </Stack>
@@ -164,7 +175,7 @@ export default function TicketDetailPage() {
       </Stack>
       <Stack spacing={2}>
         <Typography component="h2" variant="h6">Attachments</Typography>
-        {!ticket.attachments?.length && <Typography color="text.secondary">No attachments yet.</Typography>}
+        {!ticket.attachments?.length && <EmptyState title="No attachments yet" />}
         <Stack direction="row" gap={2} flexWrap="wrap">
           {ticket.attachments?.map((attachment) => <AttachmentPreview key={attachment.url} attachment={attachment} id={id} />)}
         </Stack>
@@ -210,16 +221,15 @@ export default function TicketDetailPage() {
           </DialogActions>
         </Box>}
       </Dialog>
-      <Dialog open={confirmDelete} onClose={() => { if (!busy) setConfirmDelete(false); }}>
-        <DialogTitle>Delete this ticket?</DialogTitle>
-        <DialogContent>{actionError || 'The ticket and its attachments will be removed.'}</DialogContent>
-        <DialogActions>
-          <Button disabled={busy} onClick={() => setConfirmDelete(false)}>Cancel</Button>
-          <Button color="error" disabled={busy} onClick={async () => {
-            if (await run(() => api.delete(`/tickets/${id}`))) navigate(HOME_BY_ROLE[user.role]);
-          }}>Delete ticket</Button>
-        </DialogActions>
-      </Dialog>
-    </Stack>
+      <ConfirmDialog open={confirmDelete} title="Delete this ticket?" danger
+        message="The ticket and its attachments will be removed." confirmLabel="Delete ticket"
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={async () => {
+          await api.delete(`/tickets/${id}`);
+          navigate(HOME_BY_ROLE[user.role], { replace: true });
+        }}
+      />
+      </Stack>
+    </PageContainer>
   );
 }

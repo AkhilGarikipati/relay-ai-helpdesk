@@ -44,7 +44,7 @@ const create = asyncHandler(async (req, res) => {
   const ticket = await Ticket.create({
     subject, description, customer: req.user.id, ...(escalated && { escalatedAt: new Date() }),
   });
-  await notify(ticket, 'created');
+  void notify(ticket, 'created');
   sendSuccess(res, ticket, 201);
 });
 
@@ -89,8 +89,8 @@ const update = asyncHandler(async (req, res) => {
     if ('description' in body) updates.description = textField(body, 'description', 5000);
   }
   if ('status' in body && body.status !== ticket.status) {
-    if (!transitions[ticket.status].includes(body.status)) throw new ApiError(409, 'That status change is not available.');
     if (req.user.role === CUSTOMER && body.status !== CLOSED) throw new ApiError(403, 'Customers can close a ticket.');
+    if (!transitions[ticket.status].includes(body.status)) throw new ApiError(409, 'That status change is not available.');
     updates.status = body.status;
     if (body.status === RESOLVED) updates.resolvedAt = new Date();
     if (body.status === IN_PROGRESS) updates.resolvedAt = null;
@@ -110,7 +110,7 @@ const update = asyncHandler(async (req, res) => {
     } catch (error) {
       console.error('Ticket history event:', error.message);
     }
-    await notify(saved, 'updated');
+    void notify(saved, 'updated');
   }
   sendSuccess(res, saved);
 });

@@ -4,6 +4,8 @@ From `server`, run `npm ci` and `npm run demo:tickets` in a terminal. It starts 
 
 On the detail page, edit an unclaimed ticket or upload a PNG, JPEG, GIF or WebP image up to 5 MB. To test ratings without waiting for the agent console, copy the ticket ID and log in through Swagger at `POST /api/auth/login` as `admin@relay.test` with the same temporary password, paste the returned token into **Authorize**, and PATCH the status to `in_progress`, then `resolved`. Back in the customer view, refresh and submit a rating. Run `npm run test:tickets` in `server` for the temporary MongoDB integration test.
 
+On Windows, if the MongoDB test fails with `spawn UNKNOWN`, run `$env:MONGOMS_VERSION = "8.2.6"` in PowerShell and retry `npm run test:tickets` in the same terminal.
+
 | Method and path under `/api` | Behavior |
 | --- | --- |
 | `POST /tickets` | Customer creates a ticket with `subject` and `description`. Set `escalate: true` when Get help hands off to a human. |

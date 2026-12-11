@@ -4,14 +4,7 @@ const validateObjectId = require('../middleware/validateObjectId');
 const { CUSTOMER, ADMIN } = require('../constants').ROLES;
 const c = require('../controllers/ticket.controller');
 const { readUpload } = require('../services/ticketFiles');
-const ApiError = require('../utils/ApiError');
 
-router.use((req, res, next) => {
-  if (process.env.NODE_ENV === 'production' && process.env.USE_MOCK_AUTH === 'true') {
-    return next(new ApiError(503, 'Ticket authentication is not configured.'));
-  }
-  next();
-});
 router.use(requireAuth);
 router.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
