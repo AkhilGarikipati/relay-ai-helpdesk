@@ -19,7 +19,7 @@ router.use('/users', require('./user.routes'));
 // router.use('/tickets', require('./ticket.routes'));
 
 // --- Akhil (AI & knowledge base) ---
-// router.use('/kb', require('./kb.routes'));
+router.use('/kb', require('./kb.routes'));
 // router.use('/chat', require('./chat.routes'));
 
 // --- Aman (agent & real-time) ---
