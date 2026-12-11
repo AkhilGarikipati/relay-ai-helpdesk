@@ -7,13 +7,16 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "seed": "node src/scripts/seed.js"
+    "seed": "node src/scripts/seed.js",
+    "test:tickets": "node --test test/tickets.test.js",
+    "demo:tickets": "node src/scripts/ticket-demo.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "cloudinary": "^2.11.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -26,6 +29,7 @@
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
+    "mongodb-memory-server": "^11.4.0",
     "nodemon": "^3.1.9"
   }
 }
