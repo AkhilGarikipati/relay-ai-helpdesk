@@ -11,7 +11,6 @@ const definition = {
     description: 'REST API for Relay. Sign in and authorize using a JWT.',
   },
   // Applies to every endpoint unless a route sets its own `security`.
-  // Ziang: when real auth lands, swap mockRole for the real scheme here (one-line change).
   security: [{ bearerAuth: [] }],
   components: {
     securitySchemes: {
