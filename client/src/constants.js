@@ -20,6 +20,12 @@ export const TICKET_PRIORITY = {
   URGENT: 'urgent',
 };
 
+export const KB_DOC_STATUS = {
+  PROCESSING: 'processing',
+  READY: 'ready',
+  FAILED: 'failed',
+};
+
 // What users see for each value (StatusChip, PriorityChip, filter menus)
 export const TICKET_STATUS_LABELS = {
   open: 'Open',
