@@ -93,7 +93,7 @@ export default function AssistantTestBox() {
           label="Question"
           value={question}
           maxLength={QUESTION_MAX_LENGTH}
-          helperText="Press Enter to ask, Shift+Enter for a new line"
+          helperText="Shift+Enter adds a new line"
           multiline
           minRows={2}
           maxRows={6}
