@@ -20,7 +20,8 @@
 //   timeout         no answer in time
 const { setTimeout: sleep } = require('timers/promises');
 
-const CHAT_MODEL = 'gemini-3.8-flash';
+// Flash-Lite: on the free tier gemini-3.8-flash often took 5-36 s to start answering, Flash-Lite about 1 s
+const CHAT_MODEL = 'gemini-3.5-flash-lite';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const THINKING_LEVEL = 'LOW'; // less thinking = faster answers and fewer free-tier tokens
 const DEFAULT_MAX_OUTPUT_TOKENS = 1024;
