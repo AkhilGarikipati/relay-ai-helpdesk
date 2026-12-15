@@ -10,8 +10,9 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const pick = require('../utils/pick');
 const { sendSuccess } = require('../utils/response');
-const { TICKET_STATUS, SENDER_TYPE } = require('../constants');
-const { answerQuestion } = require('../services/rag.service');
+const { ROLES, TICKET_STATUS, TICKET_PRIORITY, SENDER_TYPE } = require('../constants');
+const { answerQuestion, draftReply, triageAndSave } = require('../services/rag.service');
+const sla = require('../services/sla.service'); // called as sla.computeSlaDueAt so tests can replace it
 const { LlmError } = require('../services/llm.service');
 const { EmbeddingError } = require('../services/embedding.service');
 const notifyTicket = require('../services/ticketMail'); // the same email POST /api/tickets sends
@@ -162,12 +163,12 @@ function streamError(err) {
   };
 }
 
-// Logs what failed without secrets or customer text
-function logFailure(err) {
+// Logs what failed without secrets or customer text. what: "answer" or "draft"
+function logFailure(err, what = 'answer') {
   if (err instanceof LlmError || err instanceof EmbeddingError) {
-    console.warn(`[chat] answer failed: ${err.name} ${err.code || ''}${err.status ? ` HTTP ${err.status}` : ''}`.trim());
+    console.warn(`[chat] ${what} failed: ${err.name} ${err.code || ''}${err.status ? ` HTTP ${err.status}` : ''}`.trim());
   } else {
-    console.error(`[chat] answer failed: ${String(err?.message || err).slice(0, 200)}`);
+    console.error(`[chat] ${what} failed: ${String(err?.message || err).slice(0, 200)}`);
   }
 }
 
@@ -271,6 +272,17 @@ function asBadRequest(err) {
   return new ApiError(400, `The ticket could not be saved: ${details[0]?.message || 'a value is not valid'}.`, details);
 }
 
+// The SLA deadline from the shared helper, or undefined if it fails: a missing deadline must never
+// stop a customer's ticket from being created
+function slaDueAtOrNone(priority, from) {
+  try {
+    return sla.computeSlaDueAt(priority, from);
+  } catch (err) {
+    console.error(`[chat] could not compute the SLA deadline: ${err?.name || 'Error'}`);
+    return undefined;
+  }
+}
+
 // Creates the ticket the same way POST /api/tickets does, then saves the conversation on it in
 // order. If saving the messages fails, the ticket is removed again so no half-saved ticket is left.
 async function saveConversation({ customer, kind, subject, description, messages }) {
@@ -280,9 +292,24 @@ async function saveConversation({ customer, kind, subject, description, messages
       ? { escalatedAt: now }
       : { status: TICKET_STATUS.RESOLVED, resolvedByAI: true, resolvedAt: now };
 
+  // Chat tickets start with the default priority (the customer cannot set it; triage may change it
+  // later and then recomputes the deadline). Like POST /api/tickets, the deadline counts from the
+  // same createdAt the ticket is saved with. Tickets the AI resolved get one too, so every ticket
+  // has a deadline; theirs is met at once.
+  const priority = TICKET_PRIORITY.MEDIUM;
+  const slaDueAt = slaDueAtOrNone(priority, now);
+
   let ticket;
   try {
-    ticket = await Ticket.create({ subject, description, customer, ...fields });
+    ticket = await Ticket.create({
+      subject,
+      description,
+      customer,
+      priority,
+      createdAt: now,
+      ...(slaDueAt && { slaDueAt }),
+      ...fields,
+    });
   } catch (err) {
     throw asBadRequest(err);
   }
@@ -361,16 +388,20 @@ function conversationToTicket(kind) {
 
     const customer = req.user.id;
     const subject = makeSubject(messages.find(({ role }) => role === 'user').content);
+    const description = makeDescription(messages, kind);
     const { ticket, duplicate } = await saveOnce(`${customer}\n${conversationFingerprint(messages)}`, kind, () =>
-      saveConversation({ customer, kind, subject, description: makeDescription(messages, kind), messages }),
+      saveConversation({ customer, kind, subject, description, messages }),
     );
 
-    if (!duplicate) {
-      void notifyTicket(ticket, 'created'); // never throws; does nothing when email is not configured
-      // TODO(stage 3): for ESCALATE, start AI triage here in the background (do not await it):
-      // triageTicket({ subject, description, conversation }) then save ticket.aiTriage.
-    }
+    if (!duplicate) void notifyTicket(ticket, 'created'); // never throws; does nothing when email is not configured
     sendSuccess(res, { id: ticket.id, subject: ticket.subject, status: ticket.status }, duplicate ? 200 : 201);
+
+    // AI triage of an escalated ticket starts only after the response is sent, so it never delays
+    // or breaks escalation. It never throws and fills ticket.aiTriage a few seconds later. Tickets
+    // the AI already resolved are not triaged.
+    if (kind === ESCALATE && !duplicate) {
+      void triageAndSave(ticket._id, { subject, description, conversation: messages });
+    }
   });
 }
 
@@ -382,4 +413,43 @@ const escalate = conversationToTicket(ESCALATE);
 // "This solved it": a ticket that is already resolved by the AI, kept for the record and analytics
 const resolve = conversationToTicket(RESOLVE);
 
-module.exports = { chat, escalate, resolve };
+// ---------- POST /api/chat/tickets/:id/draft ----------
+
+// What the agent is told when the AI services fail. Never contains keys or prompts.
+function draftErrorMessage(err) {
+  const code = err instanceof LlmError ? err.code : null;
+  if (code === 'rate_limited' || (err instanceof EmbeddingError && err.status === 429)) {
+    return 'The AI is busy right now. Please try again in a minute, or write the reply yourself.';
+  }
+  if (code === 'not_configured') return "AI drafting isn't set up yet. Please write the reply yourself.";
+  return "The AI couldn't draft a reply right now. Please try again later, or write the reply yourself.";
+}
+
+// An internal AI draft reply for the agent to edit and send. Agents and admins only (route);
+// an agent only for a ticket assigned to them, an admin for any ticket.
+const draft = asyncHandler(async (req, res) => {
+  const ticket = await Ticket.findById(req.params.id).select('status assignedAgent').lean();
+  if (!ticket) throw new ApiError(404, 'Ticket not found.');
+  if (req.user.role === ROLES.AGENT && String(ticket.assignedAgent) !== req.user.id) {
+    throw new ApiError(403, 'Access denied');
+  }
+  if (ticket.status === TICKET_STATUS.RESOLVED || ticket.status === TICKET_STATUS.CLOSED) {
+    throw new ApiError(409, `Can't draft a reply: this ticket is ${ticket.status}.`);
+  }
+
+  let message;
+  try {
+    message = await draftReply(ticket._id);
+  } catch (err) {
+    if (!(err instanceof LlmError || err instanceof EmbeddingError)) throw err;
+    logFailure(err, 'draft');
+    throw new ApiError(503, draftErrorMessage(err));
+  }
+  if (!message) throw new ApiError(404, 'Ticket not found.'); // deleted while drafting
+
+  const { _id, body, citations, createdAt } = message.toObject();
+  res.set('Cache-Control', 'private, no-store'); // internal content
+  sendSuccess(res, { id: String(_id), body, citations, createdAt }, 201);
+});
+
+module.exports = { chat, escalate, resolve, draft };
