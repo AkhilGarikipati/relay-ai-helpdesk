@@ -21,6 +21,7 @@ const Ticket = require('../models/Ticket');
 const { KB_DOC_STATUS, SENDER_TYPE, TICKET_PRIORITY } = require('../constants');
 const { embedQuery } = require('./embedding.service');
 const { streamChat, completeJson, LlmError } = require('./llm.service');
+const sla = require('./sla.service'); // called as sla.computeSlaDueAt so tests can replace it
 
 const VECTOR_INDEX = 'kb_vector_index'; // Atlas Vector Search index, see docs/atlas-vector-search.md
 const NUM_CANDIDATES = 100; // nearest neighbours Atlas considers before picking the best k
@@ -486,34 +487,54 @@ async function triageTicket({ subject, description, conversation } = {}) {
   }
 }
 
+// The SLA deadline for a new priority, counted from the ticket's createdAt, or null if the shared
+// helper fails (triage must still save)
+function slaDueAtFrom(priority, createdAt) {
+  try {
+    if (!(createdAt instanceof Date)) throw new TypeError('The ticket has no createdAt.');
+    return sla.computeSlaDueAt(priority, createdAt);
+  } catch (err) {
+    console.error(`[triage] could not compute the SLA deadline, so the priority is left as it is: ${describeError(err)}`);
+    return null;
+  }
+}
+
 // Triages a ticket once and saves the result in ticket.aiTriage (with triagedAt). The ticket's own
 // priority and category are set from the triage only while they still have their defaults, so a
-// value a person has changed is never overwritten. A ticket that already has aiTriage.triagedAt is
+// value a person has changed is never overwritten. When the priority changes, slaDueAt is
+// recomputed from createdAt in the same update, so the two never disagree; if the deadline can't
+// be computed, the priority is left as it is. A ticket that already has aiTriage.triagedAt is
 // skipped without calling the AI. Returns the updated ticket, or null if nothing was saved. Never
 // throws, so it can run in the background.
 async function triageAndSave(ticketId, input) {
   try {
-    const current = await Ticket.findById(ticketId).select('aiTriage.triagedAt').lean();
+    const current = await Ticket.findById(ticketId).select('aiTriage.triagedAt createdAt').lean();
     if (!current || current.aiTriage?.triagedAt) return null;
 
     const triage = await triageTicket(input);
-    // One atomic update. $literal keeps text such as a summary starting with "$" from being read as a field name.
+    // One atomic update. Every condition reads the ticket as it was before this update.
+    // $literal keeps text such as a summary starting with "$" from being read as a field name.
+    const stillDefault = (field, defaultValue) => ({ $eq: [`$${field}`, defaultValue] });
     const unlessChanged = (field, defaultValue, value) => ({
-      $cond: [{ $eq: [`$${field}`, defaultValue] }, { $literal: value }, `$${field}`],
+      $cond: [stillDefault(field, defaultValue), { $literal: value }, `$${field}`],
     });
-    // TODO(SLA): when this update sets the ticket's priority from the triage, recompute
-    // ticket.slaDueAt here with the SLA helper (Aman's sla.service.js, not written yet).
+    const changes = {
+      aiTriage: { $literal: { ...triage, triagedAt: new Date() } },
+      category: unlessChanged('category', DEFAULT_CATEGORY, triage.category),
+    };
+    // A medium triage (or the defaults) changes neither the priority nor the deadline
+    if (triage.priority !== DEFAULT_PRIORITY) {
+      const slaDueAt = slaDueAtFrom(triage.priority, current.createdAt);
+      if (slaDueAt) {
+        changes.priority = unlessChanged('priority', DEFAULT_PRIORITY, triage.priority);
+        changes.slaDueAt = {
+          $cond: [stillDefault('priority', DEFAULT_PRIORITY), { $literal: slaDueAt }, '$slaDueAt'],
+        };
+      }
+    }
     return await Ticket.findOneAndUpdate(
       { _id: ticketId, 'aiTriage.triagedAt': { $exists: false } }, // still not triaged
-      [
-        {
-          $set: {
-            aiTriage: { $literal: { ...triage, triagedAt: new Date() } },
-            priority: unlessChanged('priority', DEFAULT_PRIORITY, triage.priority),
-            category: unlessChanged('category', DEFAULT_CATEGORY, triage.category),
-          },
-        },
-      ],
+      [{ $set: changes }],
       { new: true },
     );
   } catch (err) {

@@ -193,7 +193,8 @@ router.post('/', chatLimit, chat);
  *
  *       The subject is the customer's first message, cut to 150 characters at a word boundary.
  *       The description is the first message plus a short summary of the chat (up to 5,000
- *       characters). The customer cannot set any other field.
+ *       characters). The customer cannot set any other field. The ticket starts with priority
+ *       "medium" and `slaDueAt` from the shared SLA helper: 24 hours after `createdAt`.
  *
  *       Duplicates: if the same customer sends the same conversation again within 10 seconds (a
  *       double click or a retry), no second ticket is created and the first one is returned with
@@ -207,8 +208,10 @@ router.post('/', chatLimit, chat);
  *       medium, high or urgent), `sentiment` (positive, neutral or negative), `summary` (up to 300
  *       characters) and `triagedAt`. The ticket's own `priority` and `category` are set from the
  *       triage only while they still have their defaults ("medium" and "general"), so a value a
- *       person has changed is never overwritten. If the AI is unavailable, safe defaults are saved
- *       instead: general, medium, neutral and the subject as the summary. A ticket is triaged once.
+ *       person has changed is never overwritten. When the triage changes the priority, `slaDueAt`
+ *       is recomputed from `createdAt` in the same update (urgent 1 hour, high 4, low 72). If the
+ *       AI is unavailable, safe defaults are saved instead: general, medium, neutral and the
+ *       subject as the summary. A ticket is triaged once.
  *     requestBody:
  *       required: true
  *       content:
@@ -252,7 +255,8 @@ router.post('/escalate', requireRole(CUSTOMER), ticketLimit, escalate);
  *       Customers only. Same request, subject, description, saved messages and duplicate rule
  *       as `/api/chat/escalate`, but the ticket is created already resolved: status "resolved",
  *       `resolvedByAI` true, `resolvedAt` now, no `escalatedAt`. The conversation must contain at
- *       least one assistant message. These tickets get no AI triage.
+ *       least one assistant message. These tickets get no AI triage. Like every ticket they get
+ *       `slaDueAt` (medium: 24 hours after `createdAt`), which is met at once.
  *     requestBody:
  *       required: true
  *       content:

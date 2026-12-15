@@ -89,7 +89,7 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
 
   // Separate customers, because every request counts towards the limit of 10 per 10 minutes
   const password = 'ChatTestOnly123!';
-  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry', 'drafts', 'triage', 'triage2'];
+  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry', 'drafts', 'triage', 'triage2', 'sla', 'sla2'];
   const roles = {
     ...Object.fromEntries(customers.map((key) => [key, 'customer'])),
     agent: 'agent',
@@ -619,6 +619,92 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
     assert.equal(results.filter(Boolean).length, 1);
     assert.equal((await Ticket.findById(ticket._id).lean()).aiTriage.summary, '$40 was charged twice.');
     assert.equal(await triageAndSave(new mongoose.Types.ObjectId(), {}), null); // a missing ticket is skipped
+  });
+
+  // ---------- SLA deadlines (the shared helper in sla.service.js) ----------
+
+  const HOUR = 60 * 60 * 1000;
+  const slaHours = (ticket) => (ticket.slaDueAt.getTime() - ticket.createdAt.getTime()) / HOUR;
+  const slaService = require('../src/services/sla.service');
+  const escalateAs = (as, content) => call('/chat/escalate', { messages: [{ role: 'user', content }] }, as);
+
+  await t.test('escalated and resolved chat tickets are due 24 hours after createdAt', async () => {
+    triageLlm = { ...triageJson(), delayMs: 300 }; // a medium triage, answered after the checks below
+    const escalated = await escalateAs('sla', 'TEST sla: escalated');
+    assert.equal(escalated.status, 201);
+    const atCreation = await Ticket.findById(escalated.data.id).lean();
+    assert.equal(atCreation.priority, 'medium');
+    assert.equal(slaHours(atCreation), 24);
+
+    const resolved = await call('/chat/resolve', { messages: conversation('TEST sla: resolved') }, 'sla');
+    assert.equal(resolved.status, 201);
+    assert.equal(slaHours(await Ticket.findById(resolved.data.id).lean()), 24);
+
+    const triaged = await triagedTicket(escalated.data.id);
+    assert.equal(triaged.slaDueAt.getTime(), atCreation.slaDueAt.getTime()); // medium: unchanged
+  });
+
+  await t.test('a triage that changes the priority recomputes the deadline from createdAt', async () => {
+    for (const [priority, hours] of [['urgent', 1], ['high', 4], ['low', 72]]) {
+      triageLlm = triageJson({ priority });
+      const result = await escalateAs('sla', `TEST sla: triaged ${priority}`);
+      const ticket = await triagedTicket(result.data.id);
+      assert.equal(ticket.priority, priority);
+      assert.equal(slaHours(ticket), hours, priority);
+    }
+  });
+
+  await t.test('a medium triage or the defaults leave the deadline as it was', async () => {
+    for (const reply of [triageJson({ priority: 'medium' }), { text: 'not json at all' }]) {
+      triageLlm = reply;
+      const result = await escalateAs('sla2', `TEST sla: stays medium ${reply.text.slice(0, 12)}`);
+      const ticket = await triagedTicket(result.data.id);
+      assert.ok(ticket.aiTriage.triagedAt);
+      assert.equal(ticket.priority, 'medium');
+      assert.equal(slaHours(ticket), 24);
+    }
+  });
+
+  await t.test('a priority a person changed keeps its priority and deadline', async () => {
+    triageLlm = { ...triageJson({ priority: 'urgent' }), delayMs: 300 };
+    const result = await escalateAs('sla2', 'TEST sla: changed by a person');
+    const before = await Ticket.findById(result.data.id).lean();
+    await Ticket.updateOne({ _id: result.data.id }, { priority: 'low' }); // before the triage finishes
+    const ticket = await triagedTicket(result.data.id);
+    assert.equal(ticket.aiTriage.priority, 'urgent');
+    assert.equal(ticket.priority, 'low');
+    assert.equal(ticket.slaDueAt.getTime(), before.slaDueAt.getTime());
+  });
+
+  await t.test('a failing SLA helper never breaks escalate or triage', async () => {
+    const { computeSlaDueAt } = slaService;
+    const failing = () => {
+      throw new RangeError('Simulated SLA failure');
+    };
+    try {
+      // Failing at escalation: the ticket is still created, without a deadline, and still triaged
+      slaService.computeSlaDueAt = failing;
+      triageLlm = triageJson({ priority: 'urgent' });
+      const result = await escalateAs('sla2', 'TEST sla: helper fails');
+      assert.equal(result.status, 201);
+      const ticket = await triagedTicket(result.data.id);
+      assert.equal(ticket.slaDueAt, undefined);
+      assert.equal(ticket.aiTriage.priority, 'urgent');
+      assert.equal(ticket.priority, 'medium'); // no deadline for "urgent", so the priority is left as it is
+      slaService.computeSlaDueAt = computeSlaDueAt;
+
+      // Failing only during triage: aiTriage is saved; priority and deadline stay together
+      triageLlm = { ...triageJson({ priority: 'high' }), delayMs: 300 };
+      const second = await escalateAs('sla2', 'TEST sla: helper fails in triage');
+      assert.equal(second.status, 201);
+      slaService.computeSlaDueAt = failing; // before the triage answer arrives
+      const triaged = await triagedTicket(second.data.id);
+      assert.equal(triaged.aiTriage.priority, 'high');
+      assert.equal(triaged.priority, 'medium');
+      assert.equal(slaHours(triaged), 24);
+    } finally {
+      slaService.computeSlaDueAt = computeSlaDueAt;
+    }
   });
 
   await t.test('no background task left an unhandled rejection', async () => {

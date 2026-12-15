@@ -10,8 +10,9 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const pick = require('../utils/pick');
 const { sendSuccess } = require('../utils/response');
-const { ROLES, TICKET_STATUS, SENDER_TYPE } = require('../constants');
+const { ROLES, TICKET_STATUS, TICKET_PRIORITY, SENDER_TYPE } = require('../constants');
 const { answerQuestion, draftReply, triageAndSave } = require('../services/rag.service');
+const sla = require('../services/sla.service'); // called as sla.computeSlaDueAt so tests can replace it
 const { LlmError } = require('../services/llm.service');
 const { EmbeddingError } = require('../services/embedding.service');
 const notifyTicket = require('../services/ticketMail'); // the same email POST /api/tickets sends
@@ -271,6 +272,17 @@ function asBadRequest(err) {
   return new ApiError(400, `The ticket could not be saved: ${details[0]?.message || 'a value is not valid'}.`, details);
 }
 
+// The SLA deadline from the shared helper, or undefined if it fails: a missing deadline must never
+// stop a customer's ticket from being created
+function slaDueAtOrNone(priority, from) {
+  try {
+    return sla.computeSlaDueAt(priority, from);
+  } catch (err) {
+    console.error(`[chat] could not compute the SLA deadline: ${err?.name || 'Error'}`);
+    return undefined;
+  }
+}
+
 // Creates the ticket the same way POST /api/tickets does, then saves the conversation on it in
 // order. If saving the messages fails, the ticket is removed again so no half-saved ticket is left.
 async function saveConversation({ customer, kind, subject, description, messages }) {
@@ -280,9 +292,24 @@ async function saveConversation({ customer, kind, subject, description, messages
       ? { escalatedAt: now }
       : { status: TICKET_STATUS.RESOLVED, resolvedByAI: true, resolvedAt: now };
 
+  // Chat tickets start with the default priority (the customer cannot set it; triage may change it
+  // later and then recomputes the deadline). Like POST /api/tickets, the deadline counts from the
+  // same createdAt the ticket is saved with. Tickets the AI resolved get one too, so every ticket
+  // has a deadline; theirs is met at once.
+  const priority = TICKET_PRIORITY.MEDIUM;
+  const slaDueAt = slaDueAtOrNone(priority, now);
+
   let ticket;
   try {
-    ticket = await Ticket.create({ subject, description, customer, ...fields });
+    ticket = await Ticket.create({
+      subject,
+      description,
+      customer,
+      priority,
+      createdAt: now,
+      ...(slaDueAt && { slaDueAt }),
+      ...fields,
+    });
   } catch (err) {
     throw asBadRequest(err);
   }
@@ -373,8 +400,6 @@ function conversationToTicket(kind) {
     // or breaks escalation. It never throws and fills ticket.aiTriage a few seconds later. Tickets
     // the AI already resolved are not triaged.
     if (kind === ESCALATE && !duplicate) {
-      // TODO(SLA): call the SLA helper here to set ticket.slaDueAt for the new escalated ticket
-      // (Aman's sla.service.js, not written yet).
       void triageAndSave(ticket._id, { subject, description, conversation: messages });
     }
   });
