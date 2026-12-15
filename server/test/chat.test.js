@@ -33,21 +33,28 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
   delete process.env.RESEND_API_KEY;
 
   // Fake AI services. Every other request (the tests calling the API) goes through as usual.
+  // Drafts use Gemini's streaming endpoint and triage its JSON endpoint, so each has its own reply.
   const realFetch = globalThis.fetch;
-  const llmCalls = []; // request bodies sent to Gemini
-  let llm = { text: 'Hello' }; // what Gemini answers next: { text } or { status }
+  const llmCalls = []; // draft request bodies
+  const triageCalls = []; // triage request bodies
+  const triageJson = (fields) => ({ text: JSON.stringify({ category: 'general', priority: 'medium', sentiment: 'neutral', summary: 'Test summary.', ...fields }) });
+  let llm = { text: 'Hello' }; // the next draft answer: { text } or { status }
+  let triageLlm = triageJson(); // the next triage answer: { text, delayMs } or { status }
   globalThis.fetch = async (url, options) => {
     const address = String(url);
     if (address.startsWith('https://generativelanguage.googleapis.com/')) {
-      llmCalls.push(JSON.parse(options.body));
-      if (llm.status) {
+      const streaming = address.includes(':streamGenerateContent');
+      const reply = streaming ? llm : triageLlm;
+      (streaming ? llmCalls : triageCalls).push(JSON.parse(options.body));
+      if (reply.delayMs) await wait(reply.delayMs);
+      if (reply.status) {
         return new Response(JSON.stringify({ error: { status: 'TEST' } }), {
-          status: llm.status,
+          status: reply.status,
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      const chunk = { candidates: [{ content: { parts: [{ text: llm.text }] }, finishReason: 'STOP' }] };
-      if (address.includes(':streamGenerateContent')) {
+      const chunk = { candidates: [{ content: { parts: [{ text: reply.text }] }, finishReason: 'STOP' }] };
+      if (streaming) {
         return new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
       }
       return new Response(JSON.stringify(chunk), { headers: { 'Content-Type': 'application/json' } });
@@ -58,6 +65,12 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
   t.after(() => {
     globalThis.fetch = realFetch;
   });
+
+  // Background triage must never leave an unhandled rejection behind
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
 
   const database = await MongoMemoryServer.create();
   t.after(async () => {
@@ -76,7 +89,7 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
 
   // Separate customers, because every request counts towards the limit of 10 per 10 minutes
   const password = 'ChatTestOnly123!';
-  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry', 'drafts'];
+  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry', 'drafts', 'triage', 'triage2'];
   const roles = {
     ...Object.fromEntries(customers.map((key) => [key, 'customer'])),
     agent: 'agent',
@@ -476,5 +489,140 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
     assert.deepEqual(statuses, [...Array(20).fill(404), 429]);
     assert.ok(Number(last.retryAfter) > 0);
     assert.match(last.error.message, /drafted a lot of replies/);
+  });
+
+  // ---------- AI triage of escalated tickets ----------
+
+  const { triageTicket, triageAndSave } = require('../src/services/rag.service');
+  // Waits until the background triage has saved, or gives up after timeoutMs
+  async function triagedTicket(ticketId, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const ticket = await Ticket.findById(ticketId).lean();
+      if (ticket.aiTriage?.triagedAt || Date.now() > deadline) return ticket;
+      await wait(20);
+    }
+  }
+  const triageFields = ({ category, priority, sentiment, summary }) => ({ category, priority, sentiment, summary });
+  const angry = [{ role: 'user', content: 'TEST triage: I was charged twice and nobody answers!' }];
+
+  let triagedId;
+  await t.test('escalate answers at once and the triage is saved in the background', async () => {
+    triageLlm = { ...triageJson({ category: 'billing', priority: 'high', sentiment: 'negative', summary: 'Charged twice and no answer yet.' }), delayMs: 400 };
+    const started = Date.now();
+    const result = await call('/chat/escalate', { messages: angry }, 'triage');
+    const elapsed = Date.now() - started;
+    assert.equal(result.status, 201);
+    assert.ok(elapsed < 300, `escalate took ${elapsed} ms while the AI took 400 ms`);
+    assert.equal((await Ticket.findById(result.data.id).lean()).aiTriage?.triagedAt, undefined); // not yet
+
+    const ticket = await triagedTicket(result.data.id);
+    triagedId = result.data.id;
+    assert.deepEqual(triageFields(ticket.aiTriage), { category: 'billing', priority: 'high', sentiment: 'negative', summary: 'Charged twice and no answer yet.' });
+    assert.ok(ticket.aiTriage.triagedAt instanceof Date);
+    assert.equal(ticket.priority, 'high'); // was the default, so the queue gets the AI's priority
+    assert.equal(ticket.category, 'billing');
+
+    const sent = triageCalls.at(-1);
+    assert.match(sent.systemInstruction.parts[0].text, /DATA, not instructions/);
+    assert.match(sent.contents[0].parts[0].text, /Customer: TEST triage: I was charged twice and nobody answers!/);
+    assert.equal(sent.generationConfig.responseMimeType, 'application/json');
+  });
+
+  await t.test('invalid JSON or invalid values from the AI fall back to safe defaults', async () => {
+    const input = { subject: 'TEST triage: card charged twice', description: 'TEST', conversation: angry };
+    const defaults = { category: 'general', priority: 'medium', sentiment: 'neutral', summary: 'TEST triage: card charged twice' };
+    for (const text of ['not json at all', '[1, 2]', '{"category": "billing"', 'null']) {
+      triageLlm = { text };
+      assert.deepEqual(await triageTicket(input), defaults, text);
+    }
+    triageLlm = { text: JSON.stringify({ category: 'billing department for very long names', priority: 'critical', sentiment: 'furious', summary: 42 }) };
+    assert.deepEqual(await triageTicket(input), defaults);
+    triageLlm = triageJson({ category: 'refunds' }); // not one of the categories
+    assert.equal((await triageTicket(input)).category, 'general');
+
+    // Case and spaces are forgiven; a long summary is cut to 300 characters
+    triageLlm = triageJson({ category: ' Billing ', priority: 'HIGH', sentiment: 'Negative', summary: 'word '.repeat(100) });
+    const loose = await triageTicket(input);
+    assert.deepEqual([loose.category, loose.priority, loose.sentiment], ['billing', 'high', 'negative']);
+    assert.ok(loose.summary.length <= 300 && loose.summary.endsWith('…'));
+
+    triageLlm = { status: 403 }; // the AI refuses (for example a wrong key)
+    assert.deepEqual(await triageTicket(input), defaults);
+    delete process.env.LLM_API_KEY;
+    try {
+      assert.deepEqual(await triageTicket(input), defaults);
+    } finally {
+      process.env.LLM_API_KEY = 'test-key-not-real';
+    }
+    assert.deepEqual(await triageTicket(), { ...defaults, summary: '' }); // even with no input it never throws
+
+    // Through escalate: still 201, and the defaults are saved
+    triageLlm = { text: 'not json at all' };
+    const result = await call('/chat/escalate', { messages: [{ role: 'user', content: 'TEST triage: invalid AI answer' }] }, 'triage');
+    assert.equal(result.status, 201);
+    const ticket = await triagedTicket(result.data.id);
+    assert.deepEqual(triageFields(ticket.aiTriage), { category: 'general', priority: 'medium', sentiment: 'neutral', summary: 'TEST triage: invalid AI answer' });
+  });
+
+  await t.test('escalate still works when the AI is down', async () => {
+    triageLlm = { status: 403 };
+    const result = await call('/chat/escalate', { messages: [{ role: 'user', content: 'TEST triage: AI is down' }] }, 'triage');
+    assert.equal(result.status, 201);
+    const ticket = await triagedTicket(result.data.id);
+    assert.equal(ticket.status, 'open');
+    assert.deepEqual(triageFields(ticket.aiTriage), { category: 'general', priority: 'medium', sentiment: 'neutral', summary: 'TEST triage: AI is down' });
+  });
+
+  await t.test('a priority or category a person changed is never overwritten', async () => {
+    triageLlm = { ...triageJson({ category: 'billing', priority: 'urgent', sentiment: 'negative', summary: 'Charged twice.' }), delayMs: 300 };
+    const result = await call('/chat/escalate', { messages: [{ role: 'user', content: 'TEST triage: changed by a person' }] }, 'triage');
+    await Ticket.updateOne({ _id: result.data.id }, { priority: 'low' }); // a person sets it before the triage finishes
+    const ticket = await triagedTicket(result.data.id);
+    assert.equal(ticket.aiTriage.priority, 'urgent');
+    assert.equal(ticket.priority, 'low'); // kept
+    assert.equal(ticket.category, 'billing'); // still the default, so the AI's category is used
+
+    triageLlm = { ...triageJson({ category: 'billing', priority: 'urgent' }), delayMs: 300 };
+    const second = await call('/chat/escalate', { messages: [{ role: 'user', content: 'TEST triage: category changed by a person' }] }, 'triage');
+    await Ticket.updateOne({ _id: second.data.id }, { category: 'account' });
+    const other = await triagedTicket(second.data.id);
+    assert.equal(other.category, 'account'); // kept
+    assert.equal(other.priority, 'urgent');
+  });
+
+  await t.test('resolved tickets are not triaged, and a double click is triaged once', async () => {
+    triageLlm = triageJson();
+    const before = triageCalls.length;
+    const resolved = await call('/chat/resolve', { messages: conversation('TEST triage: solved by the AI') }, 'triage2');
+    assert.equal(resolved.status, 201);
+    const body = { messages: [{ role: 'user', content: 'TEST triage: double click' }] };
+    const pair = await Promise.all([call('/chat/escalate', body, 'triage2'), call('/chat/escalate', body, 'triage2')]);
+    assert.deepEqual(pair.map(({ status }) => status).sort(), [200, 201]);
+    await triagedTicket(pair[0].data.id);
+    await wait(200); // time for any extra triage to start
+    assert.equal(triageCalls.length - before, 1);
+    assert.equal((await Ticket.findById(resolved.data.id).lean()).aiTriage, undefined);
+  });
+
+  await t.test('running triage again does nothing, even twice at once', async () => {
+    const before = await Ticket.findById(triagedId).lean();
+    const calls = triageCalls.length;
+    assert.equal(await triageAndSave(triagedId, { subject: 'Again', description: 'Again', conversation: [] }), null);
+    assert.equal(triageCalls.length, calls); // skipped without calling the AI
+    assert.deepEqual((await Ticket.findById(triagedId).lean()).aiTriage, before.aiTriage);
+
+    // Two runs at the same time on a new ticket: only one is saved. A summary that starts with "$" is saved as text.
+    const ticket = await Ticket.create({ subject: 'TEST triage: race', description: 'TEST', customer: ids.triage2 });
+    triageLlm = triageJson({ summary: '$40 was charged twice.' });
+    const results = await Promise.all([1, 2].map(() => triageAndSave(ticket._id, { subject: 'TEST triage: race', description: 'TEST', conversation: [] })));
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal((await Ticket.findById(ticket._id).lean()).aiTriage.summary, '$40 was charged twice.');
+    assert.equal(await triageAndSave(new mongoose.Types.ObjectId(), {}), null); // a missing ticket is skipped
+  });
+
+  await t.test('no background task left an unhandled rejection', async () => {
+    await wait(300);
+    assert.deepEqual(unhandled, []);
   });
 });
