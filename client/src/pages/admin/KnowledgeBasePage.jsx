@@ -26,6 +26,7 @@ import {
   PageHeader,
   useToast,
 } from '../../components/ui';
+import AssistantTestBox from './AssistantTestBox';
 
 // Keep in step with server/src/services/ingestion.service.js
 const ACCEPT = '.pdf,.md,.markdown,.txt';
@@ -293,21 +294,7 @@ export default function KnowledgeBasePage() {
             </Stack>
           </Paper>
 
-          {/* PLACEHOLDER: the "Test the assistant" box arrives with feature/rag-chat (branch 2). */}
-          <Paper
-            variant="outlined"
-            component="section"
-            aria-labelledby="kb-test-heading"
-            sx={{ p: { xs: 2, sm: 3 }, borderStyle: 'dashed' }}
-          >
-            <Typography id="kb-test-heading" variant="h6" component="h2">
-              Test the assistant
-            </Typography>
-            <Typography color="text.secondary" sx={{ mt: 1 }}>
-              Coming soon: ask a question and see the answer the assistant gives, with the documents
-              it used.
-            </Typography>
-          </Paper>
+          <AssistantTestBox />
         </Box>
 
         <Box component="section" aria-labelledby="kb-documents-heading">
