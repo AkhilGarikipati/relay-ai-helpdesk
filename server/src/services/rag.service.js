@@ -501,6 +501,8 @@ async function triageAndSave(ticketId, input) {
     const unlessChanged = (field, defaultValue, value) => ({
       $cond: [{ $eq: [`$${field}`, defaultValue] }, { $literal: value }, `$${field}`],
     });
+    // TODO(SLA): when this update sets the ticket's priority from the triage, recompute
+    // ticket.slaDueAt here with the SLA helper (Aman's sla.service.js, not written yet).
     return await Ticket.findOneAndUpdate(
       { _id: ticketId, 'aiTriage.triagedAt': { $exists: false } }, // still not triaged
       [

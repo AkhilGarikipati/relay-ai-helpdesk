@@ -373,6 +373,8 @@ function conversationToTicket(kind) {
     // or breaks escalation. It never throws and fills ticket.aiTriage a few seconds later. Tickets
     // the AI already resolved are not triaged.
     if (kind === ESCALATE && !duplicate) {
+      // TODO(SLA): call the SLA helper here to set ticket.slaDueAt for the new escalated ticket
+      // (Aman's sla.service.js, not written yet).
       void triageAndSave(ticket._id, { subject, description, conversation: messages });
     }
   });
