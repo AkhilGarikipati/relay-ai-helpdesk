@@ -4,12 +4,14 @@ const TicketFile = require('../models/TicketFile');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
-const { ROLES, TICKET_STATUS, SENDER_TYPE } = require('../constants');
+const { ROLES, TICKET_STATUS, TICKET_PRIORITY, SENDER_TYPE } = require('../constants');
+const { computeSlaDueAt } = require('../services/sla.service');
 const files = require('../services/ticketFiles');
 const notify = require('../services/ticketMail');
 
 const { CUSTOMER, AGENT, ADMIN } = ROLES;
 const { OPEN, IN_PROGRESS, RESOLVED, CLOSED } = TICKET_STATUS;
+
 const transitions = {
   [OPEN]: [IN_PROGRESS, CLOSED],
   [IN_PROGRESS]: [RESOLVED],
@@ -40,9 +42,19 @@ function textField(body, key, maxLength) {
 const create = asyncHandler(async (req, res) => {
   const subject = textField(req.body, 'subject', 150);
   const description = textField(req.body, 'description', 5000);
-  const escalated = req.body.escalate === true;
+  const { priority = TICKET_PRIORITY.MEDIUM } = req.body;
+  if (!Object.values(TICKET_PRIORITY).includes(priority)) {
+    throw new ApiError(400, 'Priority must be urgent, high, medium or low.');
+  }
+  const createdAt = new Date();
   const ticket = await Ticket.create({
-    subject, description, customer: req.user.id, ...(escalated && { escalatedAt: new Date() }),
+    subject,
+    description,
+    customer: req.user.id,
+    priority,
+    createdAt,
+    slaDueAt: computeSlaDueAt(priority, createdAt),
+    ...(req.body.escalate === true && { escalatedAt: createdAt }),
   });
   void notify(ticket, 'created');
   sendSuccess(res, ticket, 201);
