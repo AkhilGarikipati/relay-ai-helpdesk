@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -9,12 +9,14 @@ import {
   CardContent,
   CircularProgress,
   Divider,
+  MenuItem,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
 
-import api from '../../api/client';
+import api, { getToken } from '../../api/client';
+import { io } from 'socket.io-client';
 import useAsync from '../../hooks/useAsync';
 import { useToast } from '../../components/ui/Toast';
 
@@ -34,6 +36,15 @@ export default function AgentWorkspacePage() {
   const [sending, setSending] = useState(false);
   const [isInternal, setIsInternal] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [cannedReply, setCannedReply] = useState('');
+
+  const cannedReplies = [
+    { title: 'Greeting and acknowledgment', body: 'Hi, thanks for reaching out. I understand your concern and will be happy to help.' },
+    { title: 'Request more information', body: 'Could you please provide a few more details so I can investigate this issue further?' },
+    { title: 'Troubleshooting steps', body: 'Please try signing out and signing back in. If the issue continues, let me know and I will investigate further.' },
+    { title: 'Issue resolved', body: 'The issue has been resolved. Please try again and let me know if you experience any further problems.' },
+    { title: 'Follow-up', body: 'I am following up to check whether the issue has been resolved. Please let me know if you need any further assistance.' },
+  ];
 
   const {
     data,
@@ -44,6 +55,32 @@ export default function AgentWorkspacePage() {
 
   const ticket = data?.ticket;
   const messages = data?.messages || [];
+
+  // Receive live ticket updates without changing the REST message workflow.
+  useEffect(() => {
+    const token = getToken();
+    if (!token || !id) return undefined;
+
+    const socket = io({
+      auth: { token },
+    });
+
+    socket.on('connect', () => {
+      socket.emit('ticket:join', id);
+    });
+
+    const refreshMessages = () => {
+      reload();
+    };
+
+    socket.on('ticket:message', refreshMessages);
+    socket.on('ticket:internal-note', refreshMessages);
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [id, reload]);
+
 
   const generateDraft = async () => {
     setDrafting(true);
@@ -259,6 +296,27 @@ export default function AgentWorkspacePage() {
                 Internal note
               </Button>
             </Stack>
+
+            <TextField
+              select
+              fullWidth
+              label="Canned replies"
+              value={cannedReply}
+              onChange={(event) => {
+                const selected = cannedReplies.find((item) => item.title === event.target.value);
+                setCannedReply(event.target.value);
+                if (selected) setDraft(selected.body);
+              }}
+              sx={{ mt: 2 }}
+              disabled={sending || ticket.status === 'resolved' || ticket.status === 'closed'}
+            >
+              <MenuItem value="">Choose a saved response</MenuItem>
+              {cannedReplies.map((item) => (
+                <MenuItem key={item.title} value={item.title}>
+                  {item.title}
+                </MenuItem>
+              ))}
+            </TextField>
 
             <TextField
               fullWidth

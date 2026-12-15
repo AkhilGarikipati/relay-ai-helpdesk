@@ -8,6 +8,7 @@ const { ROLES, TICKET_STATUS, TICKET_PRIORITY, SENDER_TYPE } = require('../const
 const { computeSlaDueAt } = require('../services/sla.service');
 const files = require('../services/ticketFiles');
 const notify = require('../services/ticketMail');
+const { getIO } = require('../services/socket');
 
 const { CUSTOMER, AGENT, ADMIN } = ROLES;
 const { OPEN, IN_PROGRESS, RESOLVED, CLOSED } = TICKET_STATUS;
@@ -229,6 +230,16 @@ const reply = asyncHandler(async (req, res) => {
     body,
     isInternal,
   });
+
+  const io = getIO();
+  if (io) {
+    const room = `ticket:${ticket.id}`;
+    if (isInternal) {
+      io.to(`${room}:agents`).emit('ticket:internal-note', { ticketId: ticket.id });
+    } else {
+      io.to(room).emit('ticket:message', { ticketId: ticket.id });
+    }
+  }
 
   sendSuccess(res, message, 201);
 });
