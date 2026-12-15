@@ -200,6 +200,15 @@ router.post('/', chatLimit, chat);
  *       200. "The same" means every message has the same role and text, in the same order; sources
  *       are not compared. A different conversation that starts with the same question creates a
  *       new ticket. Up to 10 requests per 10 minutes, shared with `/api/chat/resolve`.
+ *
+ *       AI triage: after the response is sent, the AI triages the new ticket in the background
+ *       (it never delays or fails this request). A few seconds later the ticket's `aiTriage` is
+ *       filled: `category` (billing, account, technical, shipping or general), `priority` (low,
+ *       medium, high or urgent), `sentiment` (positive, neutral or negative), `summary` (up to 300
+ *       characters) and `triagedAt`. The ticket's own `priority` and `category` are set from the
+ *       triage only while they still have their defaults ("medium" and "general"), so a value a
+ *       person has changed is never overwritten. If the AI is unavailable, safe defaults are saved
+ *       instead: general, medium, neutral and the subject as the summary. A ticket is triaged once.
  *     requestBody:
  *       required: true
  *       content:
@@ -243,7 +252,7 @@ router.post('/escalate', requireRole(CUSTOMER), ticketLimit, escalate);
  *       Customers only. Same request, subject, description, saved messages and duplicate rule
  *       as `/api/chat/escalate`, but the ticket is created already resolved: status "resolved",
  *       `resolvedByAI` true, `resolvedAt` now, no `escalatedAt`. The conversation must contain at
- *       least one assistant message.
+ *       least one assistant message. These tickets get no AI triage.
  *     requestBody:
  *       required: true
  *       content:

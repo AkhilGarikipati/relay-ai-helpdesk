@@ -11,7 +11,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const pick = require('../utils/pick');
 const { sendSuccess } = require('../utils/response');
 const { ROLES, TICKET_STATUS, SENDER_TYPE } = require('../constants');
-const { answerQuestion, draftReply } = require('../services/rag.service');
+const { answerQuestion, draftReply, triageAndSave } = require('../services/rag.service');
 const { LlmError } = require('../services/llm.service');
 const { EmbeddingError } = require('../services/embedding.service');
 const notifyTicket = require('../services/ticketMail'); // the same email POST /api/tickets sends
@@ -361,16 +361,20 @@ function conversationToTicket(kind) {
 
     const customer = req.user.id;
     const subject = makeSubject(messages.find(({ role }) => role === 'user').content);
+    const description = makeDescription(messages, kind);
     const { ticket, duplicate } = await saveOnce(`${customer}\n${conversationFingerprint(messages)}`, kind, () =>
-      saveConversation({ customer, kind, subject, description: makeDescription(messages, kind), messages }),
+      saveConversation({ customer, kind, subject, description, messages }),
     );
 
-    if (!duplicate) {
-      void notifyTicket(ticket, 'created'); // never throws; does nothing when email is not configured
-      // TODO(stage 3): for ESCALATE, start AI triage here in the background (do not await it):
-      // triageTicket({ subject, description, conversation }) then save ticket.aiTriage.
-    }
+    if (!duplicate) void notifyTicket(ticket, 'created'); // never throws; does nothing when email is not configured
     sendSuccess(res, { id: ticket.id, subject: ticket.subject, status: ticket.status }, duplicate ? 200 : 201);
+
+    // AI triage of an escalated ticket starts only after the response is sent, so it never delays
+    // or breaks escalation. It never throws and fills ticket.aiTriage a few seconds later. Tickets
+    // the AI already resolved are not triaged.
+    if (kind === ESCALATE && !duplicate) {
+      void triageAndSave(ticket._id, { subject, description, conversation: messages });
+    }
   });
 }
 
