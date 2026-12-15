@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { test } = require('node:test');
+const { setTimeout: wait } = require('node:timers/promises');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const Message = require('../src/models/Message');
@@ -44,7 +45,8 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
 
   // Separate customers, because every request counts towards the limit of 10 per 10 minutes
   const password = 'ChatTestOnly123!';
-  const roles = { customer: 'customer', validator: 'customer', validator2: 'customer', other: 'customer', limited: 'customer', agent: 'agent', admin: 'admin' };
+  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry'];
+  const roles = { ...Object.fromEntries(customers.map((key) => [key, 'customer'])), agent: 'agent', admin: 'admin' };
   const tokens = {};
   const ids = {};
   for (const [key, role] of Object.entries(roles)) {
@@ -67,6 +69,13 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
     const result = await response.json();
     return { status: response.status, data: result.data, error: result.error };
   }
+
+  // The message texts saved on a ticket, oldest first
+  async function savedBodies(ticketId) {
+    const messages = await Message.find({ ticket: ticketId }).sort({ createdAt: 1 }).lean();
+    return messages.map(({ body }) => body);
+  }
+  const contents = (messages) => messages.map(({ content }) => content);
 
   await t.test('only signed-in customers can create tickets from a chat', async () => {
     for (const path of ['/chat/escalate', '/chat/resolve']) {
@@ -162,17 +171,112 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
     assert.equal(await Message.countDocuments({ ticket: ticket._id }), 4);
   });
 
-  await t.test('two quick identical requests create one ticket', async () => {
+  await t.test('different chats that start with the same question create separate tickets', async () => {
+    const first = conversation('Why was my order cancelled?');
+    const second = [...first.slice(0, 2), { role: 'user', content: 'Can I order it again?' }, { role: 'assistant', content: 'Yes, from the same page.' }];
+    const third = first.slice(0, 1); // only the question
+
+    const a = await call('/chat/escalate', { messages: first }, 'twin');
+    // Within the 10 seconds, one after the first was saved and one while the other is still saving
+    const [b, c] = await Promise.all([
+      call('/chat/escalate', { messages: second }, 'twin'),
+      call('/chat/escalate', { messages: third }, 'twin'),
+    ]);
+    assert.deepEqual([a.status, b.status, c.status], [201, 201, 201]);
+    assert.equal(new Set([a.data.id, b.data.id, c.data.id]).size, 3);
+    assert.equal(b.data.subject, a.data.subject);
+    assert.deepEqual(await savedBodies(a.data.id), contents(first));
+    assert.deepEqual(await savedBodies(b.data.id), contents(second));
+    assert.deepEqual(await savedBodies(c.data.id), contents(third));
+  });
+
+  await t.test('the same chat sent twice at once and again a second later creates one ticket', async () => {
     const body = { messages: conversation('My card was charged twice') };
-    const [first, second] = await Promise.all([call('/chat/escalate', body), call('/chat/escalate', body)]);
+    const [first, second] = await Promise.all([call('/chat/escalate', body, 'repeat'), call('/chat/escalate', body, 'repeat')]);
     assert.deepEqual([first.status, second.status].sort(), [200, 201]);
     assert.equal(first.data.id, second.data.id);
-    const third = await call('/chat/escalate', body);
+    await wait(1000);
+    const third = await call('/chat/escalate', body, 'repeat');
     assert.equal(third.status, 200);
-    assert.equal(third.data.id, first.data.id);
-    assert.equal((await call('/chat/resolve', body)).status, 409);
-    assert.equal(await Ticket.countDocuments({ subject: 'My card was charged twice' }), 1);
-    assert.equal(await Message.countDocuments({ ticket: first.data.id }), 4);
+    assert.deepEqual(third.data, first.data);
+    assert.equal(await Ticket.countDocuments({ customer: ids.repeat }), 1);
+    assert.deepEqual(await savedBodies(first.data.id), contents(body.messages));
+    assert.equal(await Message.countDocuments({ body: 'My card was charged twice' }), 1);
+  });
+
+  await t.test('the same chat with other sources, key order or spacing still counts as the same', async () => {
+    const original = conversation('Where do I download my receipts?');
+    const first = await call('/chat/escalate', { messages: original }, 'loose');
+    const variant = original.map(({ role, content, sources }) => ({ content: `  ${content}\n`, ...(sources && { sources: [] }), role }));
+    const second = await call('/chat/escalate', { messages: variant }, 'loose');
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 200);
+    assert.equal(second.data.id, first.data.id);
+  });
+
+  await t.test('the same chat sent with the other button gets 409', async () => {
+    const escalatedFirst = { messages: conversation('Escalated first, then marked as solved') };
+    assert.equal((await call('/chat/escalate', escalatedFirst, 'reverse')).status, 201);
+    const conflict = await call('/chat/resolve', escalatedFirst, 'reverse');
+    assert.equal(conflict.status, 409);
+    assert.match(conflict.error.message, /just sent this conversation/);
+
+    const resolvedFirst = { messages: conversation('Marked as solved first, then escalated') };
+    assert.equal((await call('/chat/resolve', resolvedFirst, 'reverse')).status, 201);
+    assert.equal((await call('/chat/escalate', resolvedFirst, 'reverse')).status, 409);
+
+    const atOnce = { messages: conversation('Both buttons at the same time') };
+    const both = await Promise.all([call('/chat/escalate', atOnce, 'reverse'), call('/chat/resolve', atOnce, 'reverse')]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [201, 409]);
+    assert.equal(await Ticket.countDocuments({ customer: ids.reverse }), 3);
+  });
+
+  await t.test('two customers sending the same chat at once each get their own ticket', async () => {
+    const body = { messages: conversation('How do I change my email address?') };
+    const [one, two] = await Promise.all([call('/chat/escalate', body, 'pair1'), call('/chat/escalate', body, 'pair2')]);
+    assert.deepEqual([one.status, two.status], [201, 201]);
+    assert.notEqual(one.data.id, two.data.id);
+    assert.equal(String((await Ticket.findById(one.data.id).lean()).customer), ids.pair1);
+    assert.equal(String((await Ticket.findById(two.data.id).lean()).customer), ids.pair2);
+    assert.deepEqual(await savedBodies(one.data.id), contents(body.messages));
+    assert.deepEqual(await savedBodies(two.data.id), contents(body.messages));
+    const asPair2 = { Authorization: `Bearer ${tokens.pair2}` };
+    assert.equal((await fetch(`${base}/tickets/${one.data.id}`, { headers: asPair2 })).status, 404);
+  });
+
+  await t.test('a different message order or one changed word is a different chat', async () => {
+    const original = conversation('Can I pause my subscription?');
+    const reordered = [original[0], original[3], original[2], original[1]];
+    const oneWordChanged = original.map((turn, index) => (index === 2 ? { ...turn, content: 'The email never came.' } : turn));
+    const variants = [original, reordered, oneWordChanged];
+    const results = await Promise.all(variants.map((messages) => call('/chat/escalate', { messages }, 'order')));
+    assert.deepEqual(results.map(({ status }) => status), [201, 201, 201]);
+    assert.equal(new Set(results.map(({ data }) => data.id)).size, 3);
+    for (const [index, { data }] of results.entries()) {
+      assert.deepEqual(await savedBodies(data.id), contents(variants[index]));
+    }
+  });
+
+  await t.test('after a failed save the same chat can be sent again at once', async () => {
+    const body = { messages: conversation('Why is my account locked?') };
+    const insertMany = Message.insertMany;
+    Message.insertMany = async () => {
+      throw new Message({}).validateSync(); // a real Mongoose ValidationError
+    };
+    let failed;
+    try {
+      failed = await call('/chat/escalate', body, 'retry');
+    } finally {
+      Message.insertMany = insertMany;
+    }
+    assert.equal(failed.status, 400);
+    assert.match(failed.error.message, /could not be saved/);
+    assert.equal(await Ticket.countDocuments({ customer: ids.retry }), 0); // the half-saved ticket was removed
+
+    const retried = await call('/chat/escalate', body, 'retry');
+    assert.equal(retried.status, 201);
+    assert.equal(await Ticket.countDocuments({ customer: ids.retry }), 1);
+    assert.deepEqual(await savedBodies(retried.data.id), contents(body.messages));
   });
 
   await t.test('a long first message becomes a short subject', async () => {

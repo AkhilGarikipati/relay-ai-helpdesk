@@ -173,9 +173,11 @@ router.post('/', chatLimit, chat);
  *       The description is the first message plus a short summary of the chat (up to 5,000
  *       characters). The customer cannot set any other field.
  *
- *       Duplicates: if the same customer sends a conversation with the same subject again within
- *       10 seconds (a double click), no second ticket is created and the first one is returned
- *       with 200. Up to 10 requests per 10 minutes, shared with `/api/chat/resolve`.
+ *       Duplicates: if the same customer sends the same conversation again within 10 seconds (a
+ *       double click or a retry), no second ticket is created and the first one is returned with
+ *       200. "The same" means every message has the same role and text, in the same order; sources
+ *       are not compared. A different conversation that starts with the same question creates a
+ *       new ticket. Up to 10 requests per 10 minutes, shared with `/api/chat/resolve`.
  *     requestBody:
  *       required: true
  *       content:

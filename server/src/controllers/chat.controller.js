@@ -3,6 +3,7 @@
 // signed-in role may ask (the rate limit is in chat.routes.js) and nothing is stored: the chat is
 // stateless. A ticket is created only when the customer finishes, with POST /api/chat/escalate
 // ("Talk to a person") or POST /api/chat/resolve ("This solved it").
+const crypto = require('node:crypto');
 const Ticket = require('../models/Ticket');
 const Message = require('../models/Message');
 const ApiError = require('../utils/ApiError');
@@ -306,12 +307,21 @@ async function saveConversation({ customer, kind, subject, description, messages
   return ticket;
 }
 
+// Identifies a conversation for the duplicate guard: every message's role and text, in order,
+// hashed. Sources are left out, and so is the endpoint, so the same chat sent with the other
+// button is still recognised. The texts are already trimmed by readTurn.
+function conversationFingerprint(messages) {
+  const turns = messages.map(({ role, content }) => [role, content]);
+  return crypto.createHash('sha256').update(JSON.stringify(turns)).digest('hex');
+}
+
 // Duplicate guard: a double click or a retried request must not create two tickets. A second
-// request from the same customer with the same subject within DUPLICATE_WINDOW_MS gets the first
-// ticket back (200 instead of 201), even while the first one is still being saved. If the second
-// one asks for the other action (resolve after escalate, or the reverse), it gets 409. Kept in
-// memory, like the rate limiter: enough for one server process.
-const recentTickets = new Map(); // `${customer}\n${subject}` -> { kind, expiresAt, saving }
+// request from the same customer with the same conversation (see conversationFingerprint) within
+// DUPLICATE_WINDOW_MS gets the first ticket back (200 instead of 201), even while the first one is
+// still being saved. If the second one asks for the other action (resolve after escalate, or the
+// reverse), it gets 409. A different conversation that starts with the same question is a new
+// ticket. Kept in memory, like the rate limiter: enough for one server process.
+const recentTickets = new Map(); // `${customer}\n${fingerprint}` -> { kind, expiresAt, saving }
 
 async function saveOnce(key, kind, save) {
   const now = Date.now();
@@ -351,7 +361,7 @@ function conversationToTicket(kind) {
 
     const customer = req.user.id;
     const subject = makeSubject(messages.find(({ role }) => role === 'user').content);
-    const { ticket, duplicate } = await saveOnce(`${customer}\n${subject}`, kind, () =>
+    const { ticket, duplicate } = await saveOnce(`${customer}\n${conversationFingerprint(messages)}`, kind, () =>
       saveConversation({ customer, kind, subject, description: makeDescription(messages, kind), messages }),
     );
 
