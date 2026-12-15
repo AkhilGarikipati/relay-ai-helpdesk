@@ -1,9 +1,10 @@
 // AI chat routes, mounted at /api/chat. Owner: Akhil.
 const express = require('express');
-const { chat, escalate, resolve } = require('../controllers/chat.controller');
+const { chat, escalate, resolve, draft } = require('../controllers/chat.controller');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
-const { CUSTOMER } = require('../constants').ROLES;
+const validateObjectId = require('../middleware/validateObjectId');
+const { CUSTOMER, AGENT, ADMIN } = require('../constants').ROLES;
 
 const router = express.Router();
 
@@ -24,6 +25,13 @@ const ticketLimit = rateLimit({
   max: 10,
   windowMs: 10 * 60 * 1000,
   message: "You've sent a lot of conversations in a short time. Please wait a few minutes and try again.",
+});
+
+// Each draft is one embedding call and one LLM call
+const draftLimit = rateLimit({
+  max: 20,
+  windowMs: 10 * 60 * 1000,
+  message: "You've drafted a lot of replies in a short time. Please wait a few minutes, or write the reply yourself.",
 });
 
 /**
@@ -84,6 +92,20 @@ const ticketLimit = rateLimit({
  *         id: { type: string, example: 6b1c0f9e8d7a6b5c4d3e2f20 }
  *         subject: { type: string, example: How do I reset my password? }
  *         status: { type: string, enum: [open, resolved] }
+ *     ChatDraft:
+ *       type: object
+ *       description: An internal AI message (senderType "ai", sender null, isInternal true)
+ *       properties:
+ *         id: { type: string, description: Message id, example: 6b1c0f9e8d7a6b5c4d3e2f30 }
+ *         body:
+ *           type: string
+ *           maxLength: 1500
+ *           example: "Hi, thanks for getting in touch. To reset your password, open the sign-in page and choose Forgot password, then follow the link in the email we send you."
+ *         citations:
+ *           type: array
+ *           description: The knowledge-base excerpts the draft used. Empty for a holding reply.
+ *           items: { $ref: '#/components/schemas/ChatCitation' }
+ *         createdAt: { type: string, format: date-time }
  */
 
 /**
@@ -254,5 +276,64 @@ router.post('/escalate', requireRole(CUSTOMER), ticketLimit, escalate);
  *             schema: { $ref: '#/components/schemas/ErrorResponse' }
  */
 router.post('/resolve', requireRole(CUSTOMER), ticketLimit, resolve);
+
+/**
+ * @openapi
+ * /api/chat/tickets/{id}/draft:
+ *   post:
+ *     tags: [AI chat]
+ *     summary: Draft a reply for an agent (saved as an internal AI message)
+ *     description: |
+ *       Agents and admins. An agent can draft only for a ticket assigned to them; an admin can
+ *       draft for any ticket. No request body.
+ *
+ *       The AI reads the customer's conversation on the ticket (the latest 20 messages the customer
+ *       can see, plus the subject and description), searches the knowledge base for the customer's
+ *       latest message and writes a reply the agent can edit, under 1,500 characters. It uses only
+ *       the knowledge base and the conversation. When nothing relevant is found it writes a short
+ *       holding reply (it says the team is looking into it) with no citations.
+ *
+ *       The draft is saved as a new message with `senderType` "ai", `sender` null and
+ *       `isInternal` true, so it appears in `GET /api/tickets/{id}` for agents and admins and never
+ *       for the customer. Every call adds a new draft; earlier drafts are kept. Up to 20 requests
+ *       per 10 minutes per user.
+ *     parameters:
+ *       - $ref: '#/components/parameters/IdParam'
+ *     responses:
+ *       201:
+ *         description: Draft created
+ *         content:
+ *           application/json:
+ *             schema:
+ *               allOf:
+ *                 - $ref: '#/components/schemas/SuccessResponse'
+ *                 - type: object
+ *                   properties:
+ *                     data: { $ref: '#/components/schemas/ChatDraft' }
+ *       400: { $ref: '#/components/responses/BadRequest' }
+ *       401: { $ref: '#/components/responses/Unauthorized' }
+ *       403:
+ *         description: A customer, or an agent the ticket is not assigned to ("Access denied")
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ErrorResponse' }
+ *       404: { $ref: '#/components/responses/NotFound' }
+ *       409:
+ *         description: The ticket is resolved or closed
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ErrorResponse' }
+ *       429:
+ *         description: Too many drafts in a short time (see the Retry-After header)
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ErrorResponse' }
+ *       503:
+ *         description: The AI service is unavailable, busy or not set up; nothing was saved. The message is safe to show.
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ErrorResponse' }
+ */
+router.post('/tickets/:id/draft', requireRole(AGENT, ADMIN), validateObjectId('id'), draftLimit, draft);
 
 module.exports = router;

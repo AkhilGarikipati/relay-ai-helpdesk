@@ -10,8 +10,8 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const pick = require('../utils/pick');
 const { sendSuccess } = require('../utils/response');
-const { TICKET_STATUS, SENDER_TYPE } = require('../constants');
-const { answerQuestion } = require('../services/rag.service');
+const { ROLES, TICKET_STATUS, SENDER_TYPE } = require('../constants');
+const { answerQuestion, draftReply } = require('../services/rag.service');
 const { LlmError } = require('../services/llm.service');
 const { EmbeddingError } = require('../services/embedding.service');
 const notifyTicket = require('../services/ticketMail'); // the same email POST /api/tickets sends
@@ -162,12 +162,12 @@ function streamError(err) {
   };
 }
 
-// Logs what failed without secrets or customer text
-function logFailure(err) {
+// Logs what failed without secrets or customer text. what: "answer" or "draft"
+function logFailure(err, what = 'answer') {
   if (err instanceof LlmError || err instanceof EmbeddingError) {
-    console.warn(`[chat] answer failed: ${err.name} ${err.code || ''}${err.status ? ` HTTP ${err.status}` : ''}`.trim());
+    console.warn(`[chat] ${what} failed: ${err.name} ${err.code || ''}${err.status ? ` HTTP ${err.status}` : ''}`.trim());
   } else {
-    console.error(`[chat] answer failed: ${String(err?.message || err).slice(0, 200)}`);
+    console.error(`[chat] ${what} failed: ${String(err?.message || err).slice(0, 200)}`);
   }
 }
 
@@ -382,4 +382,43 @@ const escalate = conversationToTicket(ESCALATE);
 // "This solved it": a ticket that is already resolved by the AI, kept for the record and analytics
 const resolve = conversationToTicket(RESOLVE);
 
-module.exports = { chat, escalate, resolve };
+// ---------- POST /api/chat/tickets/:id/draft ----------
+
+// What the agent is told when the AI services fail. Never contains keys or prompts.
+function draftErrorMessage(err) {
+  const code = err instanceof LlmError ? err.code : null;
+  if (code === 'rate_limited' || (err instanceof EmbeddingError && err.status === 429)) {
+    return 'The AI is busy right now. Please try again in a minute, or write the reply yourself.';
+  }
+  if (code === 'not_configured') return "AI drafting isn't set up yet. Please write the reply yourself.";
+  return "The AI couldn't draft a reply right now. Please try again later, or write the reply yourself.";
+}
+
+// An internal AI draft reply for the agent to edit and send. Agents and admins only (route);
+// an agent only for a ticket assigned to them, an admin for any ticket.
+const draft = asyncHandler(async (req, res) => {
+  const ticket = await Ticket.findById(req.params.id).select('status assignedAgent').lean();
+  if (!ticket) throw new ApiError(404, 'Ticket not found.');
+  if (req.user.role === ROLES.AGENT && String(ticket.assignedAgent) !== req.user.id) {
+    throw new ApiError(403, 'Access denied');
+  }
+  if (ticket.status === TICKET_STATUS.RESOLVED || ticket.status === TICKET_STATUS.CLOSED) {
+    throw new ApiError(409, `Can't draft a reply: this ticket is ${ticket.status}.`);
+  }
+
+  let message;
+  try {
+    message = await draftReply(ticket._id);
+  } catch (err) {
+    if (!(err instanceof LlmError || err instanceof EmbeddingError)) throw err;
+    logFailure(err, 'draft');
+    throw new ApiError(503, draftErrorMessage(err));
+  }
+  if (!message) throw new ApiError(404, 'Ticket not found.'); // deleted while drafting
+
+  const { _id, body, citations, createdAt } = message.toObject();
+  res.set('Cache-Control', 'private, no-store'); // internal content
+  sendSuccess(res, { id: String(_id), body, citations, createdAt }, 201);
+});
+
+module.exports = { chat, escalate, resolve, draft };
