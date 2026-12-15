@@ -247,14 +247,14 @@ export default function AgentWorkspacePage() {
             <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
               <Button
                 variant={!isInternal ? 'contained' : 'outlined'}
-                onClick={() => setIsInternal(false)}
+                onClick={() => { setDraft(''); setIsInternal(false); }}
               >
                 Public reply
               </Button>
               <Button
                 variant={isInternal ? 'contained' : 'outlined'}
                 color="warning"
-                onClick={() => setIsInternal(true)}
+                onClick={() => { setDraft(''); setIsInternal(true); }}
               >
                 Internal note
               </Button>

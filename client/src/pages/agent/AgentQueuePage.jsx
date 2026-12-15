@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   ButtonGroup,
+  Pagination,
   Stack,
   Typography,
 } from '@mui/material';
@@ -65,6 +66,7 @@ function TicketAiDetails({ triage }) {
 
 export default function AgentQueuePage() {
   const [filter, setFilter] = useState('unclaimed');
+  const [page, setPage] = useState(1);
   const [claimingId, setClaimingId] = useState(null);
 
   const navigate = useNavigate();
@@ -72,12 +74,13 @@ export default function AgentQueuePage() {
 
   const {
     data,
+    meta,
     loading,
     error,
     reload,
   } = useAsync(
-    () => api.get('/queue', { params: { filter } }),
-    [filter],
+    () => api.get('/queue', { params: { filter, page, limit: 10 } }),
+    [filter, page],
   );
 
   const tickets = Array.isArray(data) ? data : [];
@@ -203,7 +206,7 @@ export default function AgentQueuePage() {
             <Button
               key={item.value}
               variant={filter === item.value ? 'contained' : 'outlined'}
-              onClick={() => setFilter(item.value)}
+              onClick={() => { setFilter(item.value); setPage(1); }}
             >
               {item.label}
             </Button>
@@ -236,6 +239,17 @@ export default function AgentQueuePage() {
               : 'There are no overdue tickets in your queue.',
         }}
       />
+
+      {!error && meta?.totalPages > 1 && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
+          <Pagination
+            count={meta.totalPages}
+            page={page}
+            disabled={loading}
+            onChange={(_, value) => setPage(value)}
+          />
+        </Box>
+      )}
 
       <Typography
         variant="caption"

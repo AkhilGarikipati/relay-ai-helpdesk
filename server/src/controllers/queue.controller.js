@@ -48,8 +48,8 @@ const getQueue = asyncHandler(async (req, res) => {
   const tickets = await Ticket.find(query).lean();
 
   tickets.sort((a, b) => {
-    const priorityA = a.aiTriage?.priority || a.priority;
-    const priorityB = b.aiTriage?.priority || b.priority;
+    const priorityA = a.priority;
+    const priorityB = b.priority;
 
     const priorityDifference =
       (priorityOrder[priorityA] ?? 99) -

@@ -26,7 +26,17 @@ function access(user) {
 }
 
 async function load(req) {
-  const ticket = await Ticket.findOne({ _id: req.params.id, ...access(req.user) });
+  const query = req.user.role === AGENT
+    ? {
+        _id: req.params.id,
+        $or: [
+          { assignedAgent: req.user.id },
+          { assignedAgent: null, status: OPEN },
+        ],
+      }
+    : { _id: req.params.id, ...access(req.user) };
+
+  const ticket = await Ticket.findOne(query);
   if (!ticket) throw new ApiError(404, 'Ticket not found.');
   return ticket;
 }
@@ -196,6 +206,13 @@ const reply = asyncHandler(async (req, res) => {
 
   if (![OPEN, IN_PROGRESS].includes(ticket.status)) {
     throw new ApiError(409, 'Cannot reply to a closed or resolved ticket.');
+  }
+
+  if (
+    req.user.role === AGENT &&
+    String(ticket.assignedAgent) !== String(req.user.id)
+  ) {
+    throw new ApiError(409, 'Claim this ticket before replying.');
   }
 
   if (![AGENT, ADMIN].includes(req.user.role)) {
