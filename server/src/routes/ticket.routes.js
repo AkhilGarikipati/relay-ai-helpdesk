@@ -38,9 +38,10 @@ router.param('fileId', validateObjectId('fileId'));
  *             properties:
  *               subject: { type: string, maxLength: 150 }
  *               description: { type: string, maxLength: 5000 }
+ *               priority: { type: string, enum: [urgent, high, medium, low], default: medium }
  *               escalate: { type: boolean }
  *     responses:
- *       '201': { description: Created ticket }
+ *       '201': { description: 'Created ticket with slaDueAt set from creation time (urgent 1h, high 4h, medium 24h, low 72h).' }
  *       '400': { description: Invalid fields }
  */
 router.get('/', c.list);

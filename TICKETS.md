@@ -8,7 +8,7 @@ On Windows, if the MongoDB test fails with `spawn UNKNOWN`, run `$env:MONGOMS_VE
 
 | Method and path under `/api` | Behavior |
 | --- | --- |
-| `POST /tickets` | Customer creates a ticket with `subject` and `description`. Set `escalate: true` when Get help hands off to a human. |
+| `POST /tickets` | Customer creates a ticket with `subject` and `description`. Optional `priority` sets `slaDueAt` from `createdAt`: urgent 1h, high 4h, medium 24h (default), low 72h. The server calculates the deadline. Set `escalate: true` to record a handoff. |
 | `GET /tickets` | List visible tickets, filtered by optional `status` and paginated with `page` and `limit`. |
 | `GET /tickets/:id` | Ticket plus chronological messages. Customer results omit internal notes. |
 | `PATCH /tickets/:id` | Edit subject and description while open and unclaimed, or transition state. |

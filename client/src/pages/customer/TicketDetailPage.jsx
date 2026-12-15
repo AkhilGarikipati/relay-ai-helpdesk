@@ -163,7 +163,7 @@ export default function TicketDetailPage() {
         <Typography component="h2" variant="h6">Conversation</Typography>
         {!conversation.length && <EmptyState title="No replies yet" />}
         {conversation.map((message) => message.senderType === 'ai' ? (
-          <AiMessageBlock key={message._id} label={`AI reply · ${dateLabel(message.createdAt)}`}>{message.body}</AiMessageBlock>
+          <AiMessageBlock key={message._id} label={`AI reply · ${dateLabel(message.createdAt)}`} sources={message.citations}>{message.body}</AiMessageBlock>
         ) : <Paper variant="outlined" key={message._id} sx={{ p: 2 }}>
           <Stack direction="row" gap={1} alignItems="center">
             <Chip label={message.senderType} size="small" />

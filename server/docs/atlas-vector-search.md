@@ -49,3 +49,23 @@ The `document` filter field lets a search be limited to particular knowledge-bas
 The vector size is fixed in the index. If you change the embedding model or its dimensions:
 delete every knowledge-base document, update `numDimensions` here and in Atlas, then upload the
 documents again. Vectors of different sizes cannot be searched together.
+
+## Tuning the similarity threshold
+
+The chat only answers from excerpts whose Atlas `vectorSearchScore` is at least
+`SIMILARITY_THRESHOLD` in `src/services/rag.service.js`. For cosine similarity Atlas reports
+`score = (1 + cosine) / 2`, so scores run from 0 to 1 and unrelated text still scores about 0.5.
+If nothing reaches the threshold, the assistant says it couldn't find the answer without calling
+the LLM at all.
+
+The current value, 0.65, comes from a small test with `voyage-4-lite`: questions the articles
+answered scored 0.69 to 0.81, unrelated questions 0.53 to 0.63. To tune it for your articles:
+
+1. Write down about ten questions your articles answer and ten they don't.
+2. Run each through `$vectorSearch` without the threshold (same pipeline as `retrieve()`, minus the
+   `$match` on `score`) and note the best score.
+3. Pick a value between the lowest score of the answered questions and the highest score of the
+   others. Too high and good questions get "I couldn't find that"; too low and the LLM is called
+   for questions it cannot answer (it should then reply that it couldn't find it, but that costs a
+   request).
+4. Re-check after adding many new articles or changing the embedding model.
