@@ -342,7 +342,7 @@ async function draftReply(ticketId) {
   });
   for await (const piece of pieces) text += filter.push(piece);
   const end = filter.finish();
-  text = `${text}${end.text}`.trim();
+  text = `${text}${end.text}`.replace(/[ \t]+$/gm, '').trim(); // no spaces left at line ends
 
   // Citations list every excerpt the draft cited, even in the rare case that the cited sentence is
   // cut off by clipDraft

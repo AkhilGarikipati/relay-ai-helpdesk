@@ -413,6 +413,9 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
   });
 
   await t.test('long drafts are shortened and an empty answer becomes a holding reply', async () => {
+    llm = { text: 'Hello! \n\nFirst line.  \nSecond line. ' };
+    assert.equal((await draft(draftTicketId)).data.body, 'Hello!\n\nFirst line.\nSecond line.');
+
     llm = { text: 'This sentence is part of a very long draft. '.repeat(80) };
     const long = await draft(draftTicketId);
     assert.equal(long.status, 201);
