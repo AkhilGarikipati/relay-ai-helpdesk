@@ -8,7 +8,7 @@ export default defineConfig({
     // Forward API calls to the Express server so we don't fight CORS in development.
     // Aman: add a '/socket.io' entry with ws: true when live chat starts.
     proxy: {
-      '/api': 'http://localhost:5000',
+      '/api': 'http://localhost:5002',
     },
   },
 });

@@ -23,7 +23,7 @@ router.use('/kb', require('./kb.routes'));
 // router.use('/chat', require('./chat.routes'));
 
 // --- Aman (agent & real-time) ---
-// router.use('/queue', require('./queue.routes'));
+router.use('/queue', require('./queue.routes'));
 // router.use('/canned-replies', require('./cannedReply.routes'));
 // router.use('/sla-rules', require('./slaRule.routes'));
 
