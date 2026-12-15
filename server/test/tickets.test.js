@@ -4,9 +4,25 @@ const { test } = require('node:test');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { MOCK_USER_IDS } = require('../src/constants');
+const { computeSlaDueAt } = require('../src/services/sla.service');
 const Message = require('../src/models/Message');
 const TicketFile = require('../src/models/TicketFile');
 const User = require('../src/models/User');
+
+test('computeSlaDueAt uses the supplied start time without changing it', () => {
+  const from = new Date('2026-12-31T23:00:00Z');
+  const expected = {
+    urgent: '2027-01-01T00:00:00.000Z',
+    high: '2027-01-01T03:00:00.000Z',
+    medium: '2027-01-01T23:00:00.000Z',
+    low: '2027-01-03T23:00:00.000Z',
+  };
+  for (const [priority, deadline] of Object.entries(expected)) {
+    assert.equal(computeSlaDueAt(priority, from).toISOString(), deadline);
+  }
+  assert.equal(from.toISOString(), '2026-12-31T23:00:00.000Z');
+  assert.throws(() => computeSlaDueAt('unknown', from), RangeError);
+});
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
 
@@ -53,12 +69,34 @@ test('customer tickets, role boundaries, status history, image storage, rating a
 
   assert.equal((await call('GET', '', { role: null })).status, 401);
   assert.equal((await call('POST', '', { body: { subject: ' ' } })).status, 400);
+  await t.test('SLA deadlines use the creation time and persist across reads and edits', async () => {
+    const fields = { subject: 'Delivery question', description: 'When will my order arrive?' };
+    for (const priority of ['unknown', null, ['urgent']]) {
+      assert.equal((await call('POST', '', { body: { ...fields, priority } })).status, 400);
+    }
+    for (const [priority, hours] of Object.entries({ urgent: 1, high: 4, medium: 24, low: 72 })) {
+      const body = { ...fields, priority, slaDueAt: '2000-01-01T00:00:00Z' };
+      const { status, data } = await call('POST', '', { body });
+      assert.equal(status, 201);
+      assert.equal(data.priority, priority);
+      assert.equal(Date.parse(data.slaDueAt) - Date.parse(data.createdAt), hours * 3_600_000);
+      const path = '/' + data._id;
+      assert.equal((await call('GET', '')).data.find((row) => row._id === data._id).slaDueAt, data.slaDueAt);
+      const edited = await call('PATCH', path, { body: { subject: 'Updated delivery question' } });
+      assert.equal(edited.status, 200);
+      assert.equal((await call('GET', path)).data.ticket.slaDueAt, data.slaDueAt);
+      assert.equal((await call('DELETE', path)).status, 204);
+    }
+  });
+
   const created = await call('POST', '', {
     body: { subject: 'Billing question', description: 'I need help with a receipt.', escalate: true },
   });
   assert.equal(created.status, 201);
   assert.equal(created.data.customer, MOCK_USER_IDS.customer);
   assert.ok(created.data.escalatedAt);
+  assert.equal(created.data.priority, 'medium');
+  assert.equal(Date.parse(created.data.slaDueAt) - Date.parse(created.data.createdAt), 24 * 3_600_000);
   const path = '/' + created.data._id;
   assert.equal((await call('GET', path, { role: 'otherCustomer' })).status, 404);
   assert.equal((await call('GET', path, { role: 'agent' })).status, 404);
