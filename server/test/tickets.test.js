@@ -4,9 +4,25 @@ const { test } = require('node:test');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { MOCK_USER_IDS } = require('../src/constants');
+const { computeSlaDueAt } = require('../src/services/sla.service');
 const Message = require('../src/models/Message');
 const TicketFile = require('../src/models/TicketFile');
 const User = require('../src/models/User');
+
+test('computeSlaDueAt uses the supplied start time without changing it', () => {
+  const from = new Date('2026-12-31T23:00:00Z');
+  const expected = {
+    urgent: '2027-01-01T00:00:00.000Z',
+    high: '2027-01-01T03:00:00.000Z',
+    medium: '2027-01-01T23:00:00.000Z',
+    low: '2027-01-03T23:00:00.000Z',
+  };
+  for (const [priority, deadline] of Object.entries(expected)) {
+    assert.equal(computeSlaDueAt(priority, from).toISOString(), deadline);
+  }
+  assert.equal(from.toISOString(), '2026-12-31T23:00:00.000Z');
+  assert.throws(() => computeSlaDueAt('unknown', from), RangeError);
+});
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
 

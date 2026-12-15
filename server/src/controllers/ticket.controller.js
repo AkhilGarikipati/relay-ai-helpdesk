@@ -5,17 +5,12 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 const { ROLES, TICKET_STATUS, TICKET_PRIORITY, SENDER_TYPE } = require('../constants');
+const { computeSlaDueAt } = require('../services/sla.service');
 const files = require('../services/ticketFiles');
 const notify = require('../services/ticketMail');
 
 const { CUSTOMER, AGENT, ADMIN } = ROLES;
 const { OPEN, IN_PROGRESS, RESOLVED, CLOSED } = TICKET_STATUS;
-const slaHours = {
-  [TICKET_PRIORITY.URGENT]: 1,
-  [TICKET_PRIORITY.HIGH]: 4,
-  [TICKET_PRIORITY.MEDIUM]: 24,
-  [TICKET_PRIORITY.LOW]: 72,
-};
 
 const transitions = {
   [OPEN]: [IN_PROGRESS, CLOSED],
@@ -58,7 +53,7 @@ const create = asyncHandler(async (req, res) => {
     customer: req.user.id,
     priority,
     createdAt,
-    slaDueAt: new Date(createdAt.getTime() + slaHours[priority] * 60 * 60 * 1000),
+    slaDueAt: computeSlaDueAt(priority, createdAt),
     ...(req.body.escalate === true && { escalatedAt: createdAt }),
   });
   void notify(ticket, 'created');
