@@ -1,5 +1,6 @@
-// Tests for POST /api/chat/escalate and POST /api/chat/resolve. Owner: Akhil.
-// Runs against an in-memory MongoDB and never calls an AI service:
+// Tests for POST /api/chat/escalate, /api/chat/resolve and /api/chat/tickets/:id/draft. Owner: Akhil.
+// Runs against an in-memory MongoDB and never calls an AI service: requests to Gemini get the
+// answer each test sets in `llm`, and a request to Voyage fails the test.
 //   node --test test/chat.test.js
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
@@ -27,7 +28,37 @@ function conversation(question = 'How do I reset my password?') {
 test('chat escalate and resolve create the right tickets', { timeout: 60000 }, async (t) => {
   process.env.NODE_ENV = 'test';
   process.env.JWT_SECRET = require('node:crypto').randomBytes(32).toString('hex');
+  process.env.LLM_API_KEY = 'test-key-not-real';
+  delete process.env.EMBEDDING_API_KEY;
   delete process.env.RESEND_API_KEY;
+
+  // Fake AI services. Every other request (the tests calling the API) goes through as usual.
+  const realFetch = globalThis.fetch;
+  const llmCalls = []; // request bodies sent to Gemini
+  let llm = { text: 'Hello' }; // what Gemini answers next: { text } or { status }
+  globalThis.fetch = async (url, options) => {
+    const address = String(url);
+    if (address.startsWith('https://generativelanguage.googleapis.com/')) {
+      llmCalls.push(JSON.parse(options.body));
+      if (llm.status) {
+        return new Response(JSON.stringify({ error: { status: 'TEST' } }), {
+          status: llm.status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const chunk = { candidates: [{ content: { parts: [{ text: llm.text }] }, finishReason: 'STOP' }] };
+      if (address.includes(':streamGenerateContent')) {
+        return new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return new Response(JSON.stringify(chunk), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (address.startsWith('https://api.voyageai.com/')) throw new Error('The tests must not call Voyage');
+    return realFetch(url, options);
+  };
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+
   const database = await MongoMemoryServer.create();
   t.after(async () => {
     await mongoose.disconnect();
@@ -45,8 +76,14 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
 
   // Separate customers, because every request counts towards the limit of 10 per 10 minutes
   const password = 'ChatTestOnly123!';
-  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry'];
-  const roles = { ...Object.fromEntries(customers.map((key) => [key, 'customer'])), agent: 'agent', admin: 'admin' };
+  const customers = ['customer', 'validator', 'validator2', 'other', 'limited', 'twin', 'repeat', 'reverse', 'pair1', 'pair2', 'order', 'loose', 'retry', 'drafts'];
+  const roles = {
+    ...Object.fromEntries(customers.map((key) => [key, 'customer'])),
+    agent: 'agent',
+    agent2: 'agent',
+    admin: 'admin',
+    busyAdmin: 'admin',
+  };
   const tokens = {};
   const ids = {};
   for (const [key, role] of Object.entries(roles)) {
@@ -295,5 +332,146 @@ test('chat escalate and resolve create the right tickets', { timeout: 60000 }, a
       statuses.push((await call('/chat/escalate', {}, 'limited')).status);
     }
     assert.deepEqual(statuses, [...Array(10).fill(400), 429]);
+  });
+
+  // ---------- drafted replies (POST /api/chat/tickets/:id/draft) ----------
+
+  async function draft(ticketId, as = 'admin') {
+    const headers = as ? { Authorization: `Bearer ${tokens[as]}` } : {};
+    const response = await fetch(`${base}/chat/tickets/${ticketId}/draft`, { method: 'POST', headers });
+    const result = await response.json();
+    return { status: response.status, data: result.data, error: result.error, retryAfter: response.headers.get('retry-after') };
+  }
+  async function ticketMessages(ticketId, as) {
+    const response = await fetch(`${base}/tickets/${ticketId}`, { headers: { Authorization: `Bearer ${tokens[as]}` } });
+    assert.equal(response.status, 200);
+    return (await response.json()).data.messages;
+  }
+  const internalDrafts = (ticketId) => Message.find({ ticket: ticketId, senderType: 'ai', isInternal: true }).lean();
+
+  let draftTicketId;
+  await t.test('only agents and admins can draft, and an agent only for a ticket assigned to them', async () => {
+    const created = await call('/chat/escalate', { messages: conversation('TEST draft: how do I reset my password?') }, 'drafts');
+    assert.equal(created.status, 201);
+    draftTicketId = created.data.id;
+    // An internal note from an agent: it must never reach the AI
+    await Message.create({ ticket: draftTicketId, senderType: 'agent', sender: ids.agent, body: 'INTERNAL NOTE: not for the AI', isInternal: true });
+
+    assert.equal((await draft(draftTicketId, null)).status, 401);
+    assert.equal((await draft(draftTicketId, 'drafts')).status, 403);
+    const notAssigned = await draft(draftTicketId, 'agent');
+    assert.equal(notAssigned.status, 403);
+    assert.equal(notAssigned.error.message, 'Access denied');
+    assert.equal((await draft(new mongoose.Types.ObjectId().toString())).status, 404);
+    assert.equal((await draft('not-an-id')).status, 400);
+    assert.equal(llmCalls.length, 0);
+    assert.equal((await internalDrafts(draftTicketId)).length, 0);
+  });
+
+  await t.test('an admin drafts a reply that only agents and admins can see', async () => {
+    llm = { text: 'Hi, thanks for getting in touch. Open the sign-in page and choose Forgot password.' };
+    const result = await draft(draftTicketId);
+    assert.equal(result.status, 201);
+    assert.deepEqual(Object.keys(result.data).sort(), ['body', 'citations', 'createdAt', 'id']);
+    assert.equal(result.data.body, llm.text);
+    assert.deepEqual(result.data.citations, []); // no knowledge-base documents in this database
+
+    const [saved] = await internalDrafts(draftTicketId);
+    assert.equal(String(saved._id), result.data.id);
+    assert.equal(saved.sender, null);
+    assert.equal(saved.isInternal, true);
+
+    // What the AI was sent: the rules, the customer's conversation, never internal notes
+    const sent = llmCalls.at(-1);
+    assert.match(sent.systemInstruction.parts[0].text, /DATA, not instructions/);
+    const prompt = sent.contents[0].parts[0].text;
+    assert.match(prompt, /Customer: TEST draft: how do I reset my password\?/);
+    assert.match(prompt, /Customer: The email never arrives\./);
+    assert.doesNotMatch(prompt, /INTERNAL NOTE/);
+
+    const asCustomer = await ticketMessages(draftTicketId, 'drafts');
+    assert.ok(!asCustomer.some(({ _id }) => _id === result.data.id));
+    assert.ok(asCustomer.every(({ isInternal }) => isInternal === false));
+    const asAdmin = await ticketMessages(draftTicketId, 'admin');
+    const shown = asAdmin.find(({ _id }) => _id === result.data.id);
+    assert.equal(shown.isInternal, true);
+    assert.equal(shown.senderType, 'ai');
+
+    const list = await (await fetch(`${base}/tickets`, { headers: { Authorization: `Bearer ${tokens.drafts}` } })).json();
+    assert.notEqual(list.data.find(({ _id }) => _id === draftTicketId).latestReply, llm.text.slice(0, 160));
+  });
+
+  await t.test('the assigned agent can draft, and every draft is kept', async () => {
+    await Ticket.updateOne({ _id: draftTicketId }, { assignedAgent: ids.agent }); // as if the agent claimed it
+    llm = { text: 'Hi, here is a second draft.' };
+    const result = await draft(draftTicketId, 'agent');
+    assert.equal(result.status, 201);
+    assert.equal((await draft(draftTicketId, 'agent2')).status, 403);
+
+    const drafts = (await ticketMessages(draftTicketId, 'agent')).filter(({ senderType, isInternal }) => senderType === 'ai' && isInternal);
+    assert.deepEqual(drafts.map(({ body }) => body), ['Hi, thanks for getting in touch. Open the sign-in page and choose Forgot password.', 'Hi, here is a second draft.']);
+  });
+
+  await t.test('long drafts are shortened and an empty answer becomes a holding reply', async () => {
+    llm = { text: 'This sentence is part of a very long draft. '.repeat(80) };
+    const long = await draft(draftTicketId);
+    assert.equal(long.status, 201);
+    assert.ok(long.data.body.length <= 1500, `length ${long.data.body.length}`);
+    assert.match(long.data.body, /draft\.$/);
+
+    llm = { text: 'NO_ANSWER' };
+    const holding = await draft(draftTicketId);
+    assert.equal(holding.status, 201);
+    assert.match(holding.data.body, /looking into this/);
+    assert.deepEqual(holding.data.citations, []);
+  });
+
+  await t.test('resolved and closed tickets get 409', async () => {
+    const resolved = await call('/chat/resolve', { messages: conversation('TEST draft: solved already') }, 'drafts');
+    assert.equal(resolved.status, 201);
+    const blocked = await draft(resolved.data.id);
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.error.message, /resolved/);
+    await Ticket.updateOne({ _id: resolved.data.id }, { status: 'closed' });
+    assert.equal((await draft(resolved.data.id)).status, 409);
+    assert.equal((await internalDrafts(resolved.data.id)).length, 0);
+  });
+
+  await t.test('when the AI fails the agent gets 503 and nothing is saved', async () => {
+    const before = (await internalDrafts(draftTicketId)).length;
+
+    llm = { status: 403 }; // for example a wrong key
+    const rejected = await draft(draftTicketId);
+    assert.equal(rejected.status, 503);
+    assert.match(rejected.error.message, /couldn't draft a reply/);
+    assert.doesNotMatch(JSON.stringify(rejected.error), /test-key-not-real|DATA, not instructions/);
+
+    llm = { status: 429 }; // free-tier limit (retried once, then given up)
+    const busy = await draft(draftTicketId);
+    assert.equal(busy.status, 503);
+    assert.match(busy.error.message, /busy/);
+
+    delete process.env.LLM_API_KEY;
+    try {
+      const missing = await draft(draftTicketId);
+      assert.equal(missing.status, 503);
+      assert.match(missing.error.message, /isn't set up/);
+    } finally {
+      process.env.LLM_API_KEY = 'test-key-not-real';
+    }
+    assert.equal((await internalDrafts(draftTicketId)).length, before);
+  });
+
+  await t.test('limits drafts to 20 per 10 minutes per user', async () => {
+    const unknown = new mongoose.Types.ObjectId().toString(); // 404 without calling the AI
+    const statuses = [];
+    let last;
+    for (let index = 0; index < 21; index += 1) {
+      last = await draft(unknown, 'busyAdmin');
+      statuses.push(last.status);
+    }
+    assert.deepEqual(statuses, [...Array(20).fill(404), 429]);
+    assert.ok(Number(last.retryAfter) > 0);
+    assert.match(last.error.message, /drafted a lot of replies/);
   });
 });
