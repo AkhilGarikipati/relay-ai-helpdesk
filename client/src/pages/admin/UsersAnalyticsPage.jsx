@@ -1,5 +1,6 @@
 
 import { useState } from 'react';
+import TicketAnalytics from './TicketAnalytics';
 import {
   Alert,
   Box,
@@ -206,6 +207,7 @@ export default function UsersAnalyticsPage() {
       />
 
       <Stack spacing={3}>
+        <TicketAnalytics />
         <FormField
           label="Search users"
           value={search}
