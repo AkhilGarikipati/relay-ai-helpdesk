@@ -190,4 +190,30 @@ const readAttachment = asyncHandler(async (req, res) => {
   await files.send(file, res);
 });
 
-module.exports = { create, list, detail, update, remove, rate, attachment, prepareUpload, readAttachment };
+
+const reply = asyncHandler(async (req, res) => {
+  const ticket = await load(req);
+
+  if (![OPEN, IN_PROGRESS].includes(ticket.status)) {
+    throw new ApiError(409, 'Cannot reply to a closed or resolved ticket.');
+  }
+
+  if (![AGENT, ADMIN].includes(req.user.role)) {
+    throw new ApiError(403, 'Only agents can reply.');
+  }
+
+  const body = textField(req.body, 'body', 5000);
+  const isInternal = req.body.isInternal === true;
+
+  const message = await Message.create({
+    ticket: ticket.id,
+    senderType: SENDER_TYPE.AGENT,
+    sender: req.user.id,
+    body,
+    isInternal,
+  });
+
+  sendSuccess(res, message, 201);
+});
+
+module.exports = { create, list, detail, update, remove, rate, reply, attachment, prepareUpload, readAttachment };
