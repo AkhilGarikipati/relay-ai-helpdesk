@@ -8,6 +8,7 @@ const { ROLES, TICKET_STATUS, TICKET_PRIORITY, SENDER_TYPE } = require('../const
 const { computeSlaDueAt } = require('../services/sla.service');
 const files = require('../services/ticketFiles');
 const notify = require('../services/ticketMail');
+const { getIO } = require('../services/socket');
 
 const { CUSTOMER, AGENT, ADMIN } = ROLES;
 const { OPEN, IN_PROGRESS, RESOLVED, CLOSED } = TICKET_STATUS;
@@ -26,7 +27,17 @@ function access(user) {
 }
 
 async function load(req) {
-  const ticket = await Ticket.findOne({ _id: req.params.id, ...access(req.user) });
+  const query = req.user.role === AGENT
+    ? {
+        _id: req.params.id,
+        $or: [
+          { assignedAgent: req.user.id },
+          { assignedAgent: null, status: OPEN },
+        ],
+      }
+    : { _id: req.params.id, ...access(req.user) };
+
+  const ticket = await Ticket.findOne(query);
   if (!ticket) throw new ApiError(404, 'Ticket not found.');
   return ticket;
 }
@@ -190,4 +201,47 @@ const readAttachment = asyncHandler(async (req, res) => {
   await files.send(file, res);
 });
 
-module.exports = { create, list, detail, update, remove, rate, attachment, prepareUpload, readAttachment };
+
+const reply = asyncHandler(async (req, res) => {
+  const ticket = await load(req);
+
+  if (![OPEN, IN_PROGRESS].includes(ticket.status)) {
+    throw new ApiError(409, 'Cannot reply to a closed or resolved ticket.');
+  }
+
+  if (
+    req.user.role === AGENT &&
+    String(ticket.assignedAgent) !== String(req.user.id)
+  ) {
+    throw new ApiError(409, 'Claim this ticket before replying.');
+  }
+
+  if (![AGENT, ADMIN].includes(req.user.role)) {
+    throw new ApiError(403, 'Only agents can reply.');
+  }
+
+  const body = textField(req.body, 'body', 5000);
+  const isInternal = req.body.isInternal === true;
+
+  const message = await Message.create({
+    ticket: ticket.id,
+    senderType: SENDER_TYPE.AGENT,
+    sender: req.user.id,
+    body,
+    isInternal,
+  });
+
+  const io = getIO();
+  if (io) {
+    const room = `ticket:${ticket.id}`;
+    if (isInternal) {
+      io.to(`${room}:agents`).emit('ticket:internal-note', { ticketId: ticket.id });
+    } else {
+      io.to(room).emit('ticket:message', { ticketId: ticket.id });
+    }
+  }
+
+  sendSuccess(res, message, 201);
+});
+
+module.exports = { create, list, detail, update, remove, rate, reply, attachment, prepareUpload, readAttachment };

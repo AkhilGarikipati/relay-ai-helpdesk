@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { requireAuth, requireRole } = require('../middleware/auth');
 const validateObjectId = require('../middleware/validateObjectId');
-const { CUSTOMER, ADMIN } = require('../constants').ROLES;
+const { CUSTOMER, AGENT, ADMIN } = require('../constants').ROLES;
 const c = require('../controllers/ticket.controller');
 const { readUpload } = require('../services/ticketFiles');
 
@@ -81,6 +81,7 @@ router.post('/', requireRole(CUSTOMER), c.create);
  *       '204': { description: Deleted }
  */
 router.get('/:id', c.detail);
+router.post('/:id/replies', requireRole(AGENT, ADMIN), c.reply);
 router.patch('/:id', c.update);
 router.delete('/:id', requireRole(CUSTOMER, ADMIN), c.remove);
 
