@@ -1,6 +1,7 @@
 // Central error handler. Every error in the app ends up here and is sent as:
 //   { success: false, error: { message, details? } }
 // It also translates common Mongoose errors into the right HTTP status codes.
+const ApiError = require('../utils/ApiError');
 
 // eslint-disable-next-line no-unused-vars
 module.exports = (err, req, res, next) => {
@@ -28,8 +29,11 @@ module.exports = (err, req, res, next) => {
 
   if (status >= 500) console.error(err);
 
+  // An ApiError is thrown on purpose with a message written for users, so it is shown even for
+  // 5xx (such as 503 "AI drafting isn't set up yet"). Unexpected errors stay hidden in production.
+  const hideMessage = status >= 500 && isProd && !(err instanceof ApiError);
   const error = {
-    message: status >= 500 && isProd ? 'Something went wrong on the server' : message,
+    message: hideMessage ? 'Something went wrong on the server' : message,
   };
   if (details) error.details = details;
   if (status >= 500 && !isProd) error.stack = err.stack;
