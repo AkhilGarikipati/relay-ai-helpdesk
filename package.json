@@ -1,0 +1,9 @@
+{
+  "name": "relay-helpdesk",
+  "private": true,
+  "description": "Relay AI helpdesk: build the React client and start the Express server as one web service",
+  "scripts": {
+    "build": "npm --prefix client ci --include=dev && npm --prefix client run build && npm --prefix server ci",
+    "start": "npm --prefix server start"
+  }
+}
