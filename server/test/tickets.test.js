@@ -38,17 +38,19 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   const server = require('../src/app').listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const root = `http://127.0.0.1:${server.address().port}/api/tickets`;
+  const apiRoot = `http://127.0.0.1:${server.address().port}/api`;
+  const root = `${apiRoot}/tickets`;
   const spec = await (await fetch(`http://127.0.0.1:${server.address().port}/docs.json`)).json();
   assert.ok(spec.paths['/api/tickets']?.post);
   assert.ok(spec.paths['/api/tickets/{id}/attachments/{fileId}']?.get);
 
   const password = 'TicketTestOnly123!';
   const sessions = {};
-  for (const [key, role] of Object.entries({ customer: 'customer', otherCustomer: 'customer', agent: 'agent', admin: 'admin' })) {
+  const roles = { customer: 'customer', otherCustomer: 'customer', agent: 'agent', otherAgent: 'agent', admin: 'admin' };
+  for (const [key, role] of Object.entries(roles)) {
     const email = key.toLowerCase() + '@example.test';
     await User.create({ _id: MOCK_USER_IDS[key], name: key, role, email, passwordHash: password });
-    const login = await fetch(`http://127.0.0.1:${server.address().port}/api/auth/login`, {
+    const login = await fetch(`${apiRoot}/auth/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
     });
     assert.equal(login.status, 200);
@@ -99,7 +101,7 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.equal(Date.parse(created.data.slaDueAt) - Date.parse(created.data.createdAt), 24 * 3_600_000);
   const path = '/' + created.data._id;
   assert.equal((await call('GET', path, { role: 'otherCustomer' })).status, 404);
-  assert.equal((await call('GET', path, { role: 'agent' })).status, 404);
+  assert.equal((await call('GET', path, { role: 'agent' })).status, 200);
   assert.equal((await call('GET', '?status=closed')).data.length, 0);
   assert.equal((await call('GET', '?status=open')).meta.total, 1);
   assert.equal((await call('GET', '/invalid')).status, 400);
@@ -139,6 +141,20 @@ test('customer tickets, role boundaries, status history, image storage, rating a
   assert.equal((await call('GET', path)).status, 404);
   assert.equal(await TicketFile.countDocuments(), 0);
   assert.equal(await Message.countDocuments(), 0);
+
+  await t.test('only the claiming agent can still open the ticket after a claim', async () => {
+    const ticket = await call('POST', '', { body: { subject: 'Queue access', description: 'Check agent visibility.' } });
+    assert.equal(ticket.status, 201);
+    const ticketPath = '/' + ticket.data._id;
+    assert.equal((await call('GET', ticketPath, { role: 'otherAgent' })).status, 200);
+    const claim = await fetch(`${apiRoot}/queue${ticketPath}/claim`, {
+      method: 'POST', headers: { Authorization: `Bearer ${sessions.agent}` },
+    });
+    assert.equal(claim.status, 200);
+    assert.equal((await call('GET', ticketPath, { role: 'agent' })).status, 200);
+    assert.equal((await call('GET', ticketPath, { role: 'otherAgent' })).status, 404);
+    assert.equal((await call('DELETE', ticketPath, { role: 'admin' })).status, 204);
+  });
 
   process.env.RESEND_API_KEY = 'test-only';
   process.env.TICKET_EMAIL_FROM = 'test@example.test';
