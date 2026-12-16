@@ -27,26 +27,38 @@ Customers ask for help and an AI assistant answers from the company's knowledge 
 | Real-time | Socket.io |
 | Email | Resend or SendGrid |
 
-## Getting started
+## Run locally
 
-You need Node.js 20+ and the shared MongoDB Atlas connection string (ask Ziang).
+### Prerequisites
+- Node.js 20+
+- npm
+- MongoDB Atlas connection string (ask Ziang)
+
+### 1. Configure environment variables
+
+From the project root:
 
 ```bash
-# 1. Backend
+cp server/.env.example server/.env
+Configure these variables in `server/.env`:
+
+- `MONGODB_URI` — MongoDB Atlas connection string (configure locally)
+- `JWT_SECRET` — authentication secret (configure locally)
+- `DEMO_PASSWORD` — demo account password (configure locally)
+- `LLM_API_KEY` — optional Gemini API key
+- `EMBEDDING_API_KEY` — optional Voyage AI key
+
+Never commit `.env` or expose API keys.
+
+### 2. Install dependencies
+
+From the project root:
+
+```bash
 cd server
-cp .env.example .env # configure MONGODB_URI, JWT_SECRET and DEMO_PASSWORD
 npm install
-npm run seed                # creates the demo customer, agent and admin
-npm run dev                 # http://localhost:5000/api  and  http://localhost:5000/docs
-
-# 2. Frontend (second terminal)
-cd client
+cd ../client
 npm install
-npm run dev                 # http://localhost:5173
-```
-
-
-Open http://localhost:5173/login and sign in with your email and password.
 
 ### Authentication setup
 
