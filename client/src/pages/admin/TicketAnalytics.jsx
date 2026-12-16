@@ -24,6 +24,7 @@ export default function TicketAnalytics() {
     ['Resolved by AI', data?.resolvedByAI],
     ['Escalated', data?.escalated],
     ['AI resolution rate', `${data?.aiResolutionRate ?? 0}%`],
+    ['SLA breaches', data?.slaBreaches],
   ];
 
   return (

@@ -5,7 +5,6 @@ const { TICKET_STATUS } = require('../constants');
 
 // GET /api/analytics
 const getAnalytics = asyncHandler(async (req, res) => {
-  // Count tickets from the database.
   const [
     total,
     open,
@@ -13,7 +12,8 @@ const getAnalytics = asyncHandler(async (req, res) => {
     resolved,
     closed,
     resolvedByAI,
-    escalated
+    escalated,
+    slaBreaches
   ] = await Promise.all([
     Ticket.countDocuments(),
     Ticket.countDocuments({ status: TICKET_STATUS.OPEN }),
@@ -21,10 +21,22 @@ const getAnalytics = asyncHandler(async (req, res) => {
     Ticket.countDocuments({ status: TICKET_STATUS.RESOLVED }),
     Ticket.countDocuments({ status: TICKET_STATUS.CLOSED }),
     Ticket.countDocuments({ resolvedByAI: true }),
-    Ticket.countDocuments({ escalatedAt: { $exists: true, $ne: null } })
+    Ticket.countDocuments({
+      escalatedAt: { $exists: true, $ne: null }
+    }),
+
+    // Count unresolved tickets past their SLA deadline.
+    Ticket.countDocuments({
+      status: {
+        $in: [
+          TICKET_STATUS.OPEN,
+          TICKET_STATUS.IN_PROGRESS
+        ]
+      },
+      slaDueAt: { $lt: new Date() }
+    })
   ]);
 
-  // Calculate AI-resolved tickets as a percentage of all tickets.
   const aiResolutionRate = total > 0
     ? Math.round((resolvedByAI / total) * 100)
     : 0;
@@ -37,7 +49,8 @@ const getAnalytics = asyncHandler(async (req, res) => {
     closed,
     resolvedByAI,
     escalated,
-    aiResolutionRate
+    aiResolutionRate,
+    slaBreaches
   });
 });
 
