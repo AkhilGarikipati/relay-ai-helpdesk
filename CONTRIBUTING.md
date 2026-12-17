@@ -108,15 +108,33 @@ Bad: `update`, `final`, `changes`, `fixed stuff`
 - Copy: sentence case, plain words, buttons say exactly what happens ("Claim ticket", not "Submit").
 - Validate forms on the frontend AND rely on backend validation. The guidelines require both (7.3).
 
-## 5. Mock auth (temporary)
+**Use the shared components.** Don't build your own versions of these. The full list with props is in [client/src/components/ui/README.md](client/src/components/ui/README.md), and you can see them all at http://localhost:5173/ui-kit while `npm run dev` is running.
 
-So nobody waits for login to be finished:
+- Page layout: `PageContainer` and `PageHeader` on every page
+- Loading, error and empty: `useAsync` for API calls, then `LoadingState`, `ErrorState`, `EmptyState` (or `DataTable`, which handles all three)
+- Lists of records: `DataTable` (a table on desktop, cards on phones)
+- Tickets: `StatusChip`, `PriorityChip`, `RelativeTime`
+- AI content: `AiChip` and `AiMessageBlock`, the only places amber is used
+- Actions: `ConfirmDialog` before anything hard to undo, `useToast()` to confirm it worked
+- Forms: `FormField` for text inputs, `FileDropzone` for uploads
 
-- **Backend:** with `USE_MOCK_AUTH=true`, `requireAuth` reads the `x-mock-role` header and sets `req.user = { id, role }` using the seeded demo users.
-- **Frontend:** the sign-in page has "Continue as customer / agent / admin" buttons, and the top bar has a "Viewing as" switcher.
-- **Swagger:** click Authorize and type a role.
 
-**Ziang** replaces it on `feature/user-authentication`, keeping the same exported names (`requireAuth`, `requireRole`, `useAuth`, `req.user`) so nobody else changes code. After that, `USE_MOCK_AUTH` is removed and must never be on in production.
+## 5. Authentication
+
+Relay uses bcrypt password hashing and JWT authentication.
+
+- **Backend:** requireAuth verifies JWT tokens and sets req.user = { id, role }.
+- **Authorization:** requireRole checks the user's current role.
+- **Frontend:** useAuth provides user, signIn, register and signOut.
+- **Axios:** automatically attaches JWT tokens to API requests.
+- **Swagger:** sign in through POST /api/auth/login and paste the returned token into Authorize.
+
+Mock authentication has been removed.
+
+Existing authentication exports and shared user fields remain compatible.
+
+Google OAuth is pending.
+
 
 ## 6. Secrets
 

@@ -1,10 +1,10 @@
-// DRAFT SCHEMA: a small piece of a KBDocument plus its embedding vector. Owner: Akhil.
+// A small piece of a KBDocument plus its embedding vector. Owner: Akhil.
 //
 // Atlas Vector Search index (create in Atlas UI > Search > Create index > JSON editor,
 // collection "kbchunks", index name "kb_vector_index"):
 // {
 //   "fields": [
-//     { "type": "vector", "path": "embedding", "numDimensions": <your embedding model's size>, "similarity": "cosine" },
+//     { "type": "vector", "path": "embedding", "numDimensions": 1024, "similarity": "cosine" },
 //     { "type": "filter", "path": "document" }
 //   ]
 // }

@@ -13,6 +13,34 @@ export const TICKET_STATUS = {
   CLOSED: 'closed',
 };
 
+export const TICKET_PRIORITY = {
+  LOW: 'low',
+  MEDIUM: 'medium',
+  HIGH: 'high',
+  URGENT: 'urgent',
+};
+
+export const KB_DOC_STATUS = {
+  PROCESSING: 'processing',
+  READY: 'ready',
+  FAILED: 'failed',
+};
+
+// What users see for each value (StatusChip, PriorityChip, filter menus)
+export const TICKET_STATUS_LABELS = {
+  open: 'Open',
+  in_progress: 'In progress',
+  resolved: 'Resolved',
+  closed: 'Closed',
+};
+
+export const TICKET_PRIORITY_LABELS = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  urgent: 'Urgent',
+};
+
 // Where each role lands after signing in
 export const HOME_BY_ROLE = {
   customer: '/tickets',
